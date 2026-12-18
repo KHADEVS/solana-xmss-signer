@@ -1,7 +1,8 @@
 //! A Squads v4 multisig member whose key lives in a Ledger app and signs with
 //! XMSS, a hash-based post-quantum scheme.
 //!
-//!     squads-demo <mainnet dir> <xmss verifier .so> <device command> [args...]
+//!     squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]
+//!     squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>
 //!
 //! `mainnet dir` holds what `fetch_mainnet.py` wrote: the Squads v4 program
 //! and its config account, as mainnet has them. The verifier is Blueshift's
@@ -14,16 +15,22 @@
 //! member approves; the device gives the second approval, through Vector,
 //! and the funds move. On the way it checks what must be refused.
 //!
-//! The programs run in Mollusk, the test runtime Vector's own tests use. It
-//! executes the real program code, with cross-program calls and the
-//! instructions sysvar of a whole transaction. It does not check the
-//! Ed25519 signatures of ordinary signers, charge fees or limit a
-//! transaction's size, so the size is computed apart, as Vector's SDK does.
+//! Without `--validator` the programs run in Mollusk, the test runtime
+//! Vector's own tests use. It executes the real program code, with
+//! cross-program calls and the instructions sysvar of a whole transaction.
+//! It does not check the Ed25519 signatures of ordinary signers, charge fees
+//! or limit a transaction's size.
+//!
+//! With `--validator` every transaction is a signed V1 transaction sent to a
+//! `solana-test-validator`, started with the arguments `validator-args`
+//! prints: the same three programs and the same two accounts. A transaction
+//! that a program refuses is sent too, and has to fail in a block with the
+//! error the validator's simulation gave.
 
+mod chain;
 mod squads;
 
 use std::{
-    collections::HashMap,
     env, fs,
     io::{BufRead, BufReader, Write},
     path::Path,
@@ -32,25 +39,17 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use mollusk_svm::{
-    program::{create_program_account_loader_v3, keyed_account_for_system_program, loader_keys},
-    result::types::TransactionProgramResult,
-    Mollusk,
-};
+use chain::{account_json, named, Chain, Refusal};
 use sha2::{Digest, Sha256};
 use solana_account::Account;
 use solana_address::{address, Address};
 use solana_hash::Hash;
 use solana_instruction::{AccountMeta, Instruction};
 use solana_message::v1::{Message, TransactionConfig, MAX_TRANSACTION_SIZE, SIGNATURE_SIZE};
-use vector_signer::{
-    prepare, signed_hash, Account as VectorKey, Options, Prepared, VectorAccount, VectorError,
-};
-use vector_testing::load_vector;
-use vector_xmss::{parse_identity, Leaf, Xmss, XmssError, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+use vector_signer::{prepare, signed_hash, Account as VectorKey, Options, Prepared, VectorError};
+use vector_xmss::{Leaf, Xmss, XmssError, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 
 const SYSTEM: Address = address!("11111111111111111111111111111111");
-const INSTRUCTIONS_SYSVAR: Address = address!("Sysvar1nstructions1111111111111111111111111");
 const SOL: u64 = 1_000_000_000;
 
 /// The Squads v4 program on mainnet. It has no upgrade authority, so these
@@ -86,13 +85,6 @@ fn unhex(text: &str) -> Vec<u8> {
 
 fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
-}
-
-/// An address that stands for an ordinary key. No signature of theirs is
-/// checked here, so no private key is needed.
-fn named(label: &str) -> Address {
-    let hash: [u8; 32] = Sha256::digest(format!("squads-demo/{label}")).into();
-    hash.into()
 }
 
 fn sol(lamports: u64) -> String {
@@ -193,110 +185,7 @@ impl Device {
     }
 }
 
-// ---- the chain ------------------------------------------------------------
-
-/// Why a transaction did not land.
-#[derive(Debug, PartialEq, Eq)]
-struct Refusal {
-    /// The instruction that failed, if it was one.
-    index: Option<usize>,
-    error: String,
-}
-
-/// Mollusk, and the accounts as the last transaction that landed left them.
-struct Chain {
-    mollusk: Mollusk,
-    accounts: HashMap<Address, Account>,
-    slot: u64,
-}
-
-impl Chain {
-    fn new(slot: u64) -> Self {
-        let mut mollusk = Mollusk::default();
-        // The most a transaction may ask for.
-        mollusk.compute_budget.compute_unit_limit = 1_400_000;
-        mollusk.warp_to_slot(slot);
-        let (system, system_account) = keyed_account_for_system_program();
-        Self {
-            mollusk,
-            accounts: HashMap::from([(system, system_account)]),
-            slot,
-        }
-    }
-
-    fn add_program(&mut self, id: &Address, elf: &[u8]) {
-        self.mollusk
-            .add_program_with_loader_and_elf(id, &loader_keys::LOADER_V3, elf);
-        self.accounts
-            .insert(*id, create_program_account_loader_v3(id));
-    }
-
-    fn fund(&mut self, address: &Address, lamports: u64) {
-        self.accounts
-            .insert(*address, Account::new(lamports, 0, &SYSTEM));
-    }
-
-    fn pass(&mut self, slots: u64) {
-        self.slot += slots;
-        self.mollusk.warp_to_slot(self.slot);
-    }
-
-    fn lamports(&self, address: &Address) -> u64 {
-        self.accounts.get(address).map_or(0, |a| a.lamports)
-    }
-
-    fn data(&self, address: &Address) -> &[u8] {
-        self.accounts.get(address).map_or(&[], |a| &a.data)
-    }
-
-    /// One transaction: all of `instructions` or none. Returns the compute
-    /// units it used. A transaction that fails changes nothing.
-    fn send(&mut self, payer: &Address, instructions: &[Instruction]) -> Result<u64, Refusal> {
-        let mut keys = vec![*payer];
-        for ix in instructions {
-            let metas = ix.accounts.iter().map(|meta| &meta.pubkey);
-            for key in std::iter::once(&ix.program_id).chain(metas) {
-                // Mollusk builds the instructions sysvar itself.
-                if *key != INSTRUCTIONS_SYSVAR && !keys.contains(key) {
-                    keys.push(*key);
-                }
-            }
-        }
-        let accounts: Vec<(Address, Account)> = keys
-            .iter()
-            .map(|key| (*key, self.accounts.get(key).cloned().unwrap_or_default()))
-            .collect();
-        let result =
-            self.mollusk
-                .process_transaction_instructions(instructions, &accounts, Some(payer));
-        let refusal = |index, error| Refusal { index, error };
-        match result.program_result {
-            TransactionProgramResult::Success => {
-                self.accounts.extend(result.resulting_accounts);
-                Ok(result.compute_units_consumed)
-            }
-            TransactionProgramResult::Failure(index, error) => {
-                Err(refusal(Some(index), format!("{error:?}")))
-            }
-            TransactionProgramResult::UnknownError(index, error) => {
-                Err(refusal(Some(index), format!("{error:?}")))
-            }
-            TransactionProgramResult::TransactionError(error) => {
-                Err(refusal(None, format!("{error:?}")))
-            }
-        }
-    }
-
-    /// The nonce of a vector account, and the lowest leaf its key may sign
-    /// with.
-    fn vector(&self, address: &Address) -> ([u8; 32], u32) {
-        let data = self.data(address);
-        let account = VectorAccount::load(data).expect("a vector account");
-        let identity = VectorAccount::identity(data).expect("an identity");
-        let (_, leaf) = parse_identity(identity).expect("an XMSS identity");
-        (account.nonce, leaf)
-    }
-}
+// ---- refusals ---------------------------------------------------------------
 
 /// Instruction `index` failed with `error`, a `ProgramError` by its name.
 fn refused_with(index: usize, error: &str) -> Result<u64, Refusal> {
@@ -377,7 +266,7 @@ fn prepare_vote(
     let (nonce, lowest) = chain.vector(&member.address());
     let leaf = device.next_leaf();
     check(leaf >= lowest, "the device is behind the chain's leaf");
-    let valid_until = chain.slot + VALID_FOR;
+    let valid_until = chain.slot() + VALID_FOR;
     let options = Options {
         valid_until: Some(valid_until),
         ..Options::default()
@@ -430,6 +319,84 @@ fn sign_as(device: &mut Device, vote: Vote, bare: bool) -> Vec<Instruction> {
         .expect("the SDK takes the device's signature")
 }
 
+// ---- what mainnet has -------------------------------------------------------
+
+/// What `fetch_mainnet.py` wrote.
+struct Mainnet {
+    squads_elf: Vec<u8>,
+    config_data: Vec<u8>,
+    meta: serde_json::Value,
+}
+
+impl Mainnet {
+    fn read(dir: &Path) -> Self {
+        let meta = fs::read(dir.join("mainnet.json")).expect("mainnet.json");
+        Self {
+            squads_elf: fs::read(dir.join("squads_v4.so")).expect("squads_v4.so"),
+            config_data: fs::read(dir.join("program_config.bin")).expect("program_config.bin"),
+            meta: serde_json::from_slice(&meta).expect("mainnet.json"),
+        }
+    }
+
+    /// Squads' config account.
+    fn config(&self) -> (Address, Account) {
+        let address = squads::program_config();
+        check(
+            Some(address.to_string().as_str()) == self.meta["program_config"].as_str(),
+            "the config account is at another address",
+        );
+        let account = Account {
+            lamports: self.meta["program_config_lamports"].as_u64().unwrap(),
+            data: self.config_data.clone(),
+            owner: squads::ID,
+            executable: false,
+            rent_epoch: 0,
+        };
+        (address, account)
+    }
+
+    /// The treasury the config names: an account of the System program.
+    fn treasury(&self) -> (Address, Account) {
+        let address = Address::from_str(self.meta["treasury"].as_str().unwrap()).unwrap();
+        check(
+            self.config_data[48..80] == address.to_bytes(),
+            "the config names another treasury",
+        );
+        let lamports = self.meta["treasury_lamports"].as_u64().unwrap();
+        (address, Account::new(lamports, 0, &SYSTEM))
+    }
+}
+
+/// Prints what `solana-test-validator` needs to start with the programs and
+/// accounts of the demonstration, one argument a line, and writes to `out`
+/// the files those arguments name.
+fn validator_args(dir: &Path, verifier: &str, out: &Path) {
+    let mainnet = Mainnet::read(dir);
+    fs::create_dir_all(out).expect("the out dir");
+    let vector = out.join("vector.so");
+    fs::write(&vector, Chain::vector_elf()).expect("vector.so");
+    let squads_elf = dir.join("squads_v4.so");
+    let programs = [
+        (vector_signer::ID, vector.as_path()),
+        (vector_xmss::ID, Path::new(verifier)),
+        (squads::ID, squads_elf.as_path()),
+    ];
+    for (id, elf) in programs {
+        println!("--bpf-program\n{id}\n{}", elf.display());
+    }
+    let accounts = [
+        ("program_config.json", mainnet.config()),
+        ("treasury.json", mainnet.treasury()),
+    ];
+    for (name, (address, account)) in accounts {
+        let file = out.join(name);
+        fs::write(&file, account_json(&address, &account)).expect("an account file");
+        println!("--account\n{address}\n{}", file.display());
+    }
+    // The payer starts with the validator's mint.
+    println!("--mint\n{}", named("payer"));
+}
+
 // ---- the run ---------------------------------------------------------------
 
 fn main() {
@@ -438,23 +405,29 @@ fn main() {
     if env::var_os("RUST_LOG").is_none() {
         env::set_var("RUST_LOG", "error");
     }
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 4 {
-        eprintln!(
-            "usage: squads-demo <mainnet dir> <xmss verifier .so> <device command> [args...]"
-        );
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("validator-args") && args.len() == 4 {
+        return validator_args(Path::new(&args[1]), &args[2], Path::new(&args[3]));
+    }
+    let mut url = None;
+    if args.first().map(String::as_str) == Some("--validator") && args.len() > 1 {
+        url = Some(args.remove(1));
+        args.remove(0);
+    }
+    if args.len() < 3 {
+        eprintln!("usage: squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]");
+        eprintln!("       squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>");
         process::exit(2);
     }
-    let dir = Path::new(&args[1]);
-    let squads_elf = fs::read(dir.join("squads_v4.so")).expect("squads_v4.so");
-    let config_data = fs::read(dir.join("program_config.bin")).expect("program_config.bin");
-    let meta = fs::read(dir.join("mainnet.json")).expect("mainnet.json");
-    let meta: serde_json::Value = serde_json::from_slice(&meta).expect("mainnet.json");
-    let verifier_elf = fs::read(&args[2]).expect("the verifier");
+    let mainnet = Mainnet::read(Path::new(&args[0]));
+    let Mainnet {
+        squads_elf, meta, ..
+    } = &mainnet;
+    let verifier_elf = fs::read(&args[1]).expect("the verifier");
 
     println!("1. The programs");
     check(
-        sha256(&squads_elf) == SQUADS_SHA256,
+        sha256(squads_elf) == SQUADS_SHA256,
         "the Squads program is not the pinned one",
     );
     check(
@@ -479,41 +452,40 @@ fn main() {
     println!("   XMSS verifier   {}  Blueshift's build", vector_xmss::ID);
     println!("                   sha256 {VERIFIER_SHA256}");
 
-    let mut chain = Chain::new(slot);
-    load_vector(&mut chain.mollusk);
-    chain.accounts.insert(
-        vector_signer::ID,
-        create_program_account_loader_v3(&vector_signer::ID),
+    let mut chain = match &url {
+        Some(url) => Chain::validator(url),
+        None => Chain::mollusk(slot),
+    };
+    println!("   Runtime         {}", chain.describe());
+    let vector_elf = Chain::vector_elf();
+    check(
+        chain.program(&vector_signer::ID, &vector_elf),
+        "the runtime does not have Vector's build",
     );
-    chain.add_program(&vector_xmss::ID, &verifier_elf);
-    chain.add_program(&squads::ID, &squads_elf);
+    check(
+        chain.program(&vector_xmss::ID, &verifier_elf),
+        "the runtime does not have the pinned verifier",
+    );
+    check(
+        chain.program(&squads::ID, squads_elf),
+        "the runtime does not have the pinned Squads program",
+    );
 
     // Squads' config account and treasury, as mainnet has them.
-    let config = squads::program_config();
+    let (config, config_account) = mainnet.config();
+    let (treasury, treasury_account) = mainnet.treasury();
     check(
-        Some(config.to_string().as_str()) == meta["program_config"].as_str(),
-        "the config account is at another address",
+        chain.account_is(&config, config_account),
+        "the runtime does not have mainnet's config account",
     );
-    let treasury = Address::from_str(meta["treasury"].as_str().unwrap()).unwrap();
     check(
-        config_data[48..80] == treasury.to_bytes(),
-        "the config names another treasury",
+        chain.account_is(&treasury, treasury_account),
+        "the runtime does not have mainnet's treasury",
     );
-    chain.accounts.insert(
-        config,
-        Account {
-            lamports: meta["program_config_lamports"].as_u64().unwrap(),
-            data: config_data,
-            owner: squads::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    chain.fund(&treasury, meta["treasury_lamports"].as_u64().unwrap());
 
     // ---- the device and its account ----
     println!("\n2. The device");
-    let (mut device, public_key) = Device::start(&args[3..]);
+    let (mut device, public_key) = Device::start(&args[2..]);
     let member = VectorKey::new(Xmss::new(public_key));
     let device_member = member.address();
     println!("   XMSS public key   {}", hex(&public_key));
@@ -525,9 +497,9 @@ fn main() {
     let bob = named("bob");
     let receiver = named("receiver");
     let thief = named("thief");
-    for key in [&payer, &relayer, &alice, &bob] {
-        chain.fund(key, 100 * SOL);
-    }
+    check(chain.mint(&payer, 1_000 * SOL), "the payer has no funds");
+    let grants = [&relayer, &alice, &bob].map(|key| transfer(&payer, key, 100 * SOL));
+    chain.send(&payer, &grants).expect("the keys are funded");
 
     let mut units = 0;
     for initialize in member.initialize(&payer) {
@@ -541,7 +513,7 @@ fn main() {
         "a new account does not start at leaf 0",
     );
     check(
-        chain.accounts[&device_member].owner == vector_signer::ID,
+        chain.owner(&device_member) == vector_signer::ID,
         "the Vector program does not own the account",
     );
     check(
@@ -670,6 +642,19 @@ fn main() {
         "Squads takes the member's vote without the member's signature",
     );
     println!("   refused: the vote sent straight to Squads, unsigned (Anchor: AccountNotSigner)");
+    if chain.on_validator() {
+        // In the member's name, with no key to sign with: zeros stand where
+        // its signature would be.
+        let unsigned = Err(Refusal {
+            index: None,
+            error: "SignatureFailure".to_string(),
+        });
+        check(
+            chain.send(&relayer, std::slice::from_ref(&approve)) == unsigned,
+            "the validator takes a vote in the member's name that the member did not sign",
+        );
+        println!("   refused: the vote in the member's name, zeros where its signature would be (the validator, before any program: SignatureFailure)");
+    }
     let unsigned = vote.unsigned();
     check(
         chain.send(&relayer, &unsigned) == refused_with(0, BAD_SIGNATURE),
@@ -739,9 +724,16 @@ fn main() {
 
     // It lands.
     chain.pass(5);
+    let held = chain.lamports(&device_member);
+    let paid = chain.lamports(&relayer);
     let units = chain
         .send(&relayer, &transaction)
         .expect("the device's vote lands");
+    let paid = paid - chain.lamports(&relayer);
+    check(
+        chain.lamports(&device_member) == held,
+        "the vote changed the balance of the member's account",
+    );
     let state = squads::Proposal::read(chain.data(&proposal));
     let mut both = vec![alice, device_member];
     both.sort();
@@ -754,6 +746,14 @@ fn main() {
         "the account did not move to the digest and to leaf 1",
     );
     println!("   landed ({units} compute units): #1 is Approved, 2 of 2");
+    if chain.on_validator() {
+        println!(
+            "   sent as a V1 transaction of {} bytes, the relayer's signature in it",
+            chain.sent_bytes
+        );
+        check(paid > 0, "the validator charged the relayer no fee");
+        println!("   the relayer paid {paid} lamports for it, the member's account nothing");
+    }
     println!("   the account's lowest leaf is now 1");
 
     // Again.
@@ -799,7 +799,7 @@ fn main() {
     check(vote.leaf == 1, "the second signature does not take leaf 1");
     let late_after = vote.valid_until;
     let late = sign_vote(&mut device, vote);
-    chain.pass(VALID_FOR + 1);
+    chain.wait_past(late_after);
     check(
         chain.send(&relayer, &late) == refused(1, VectorError::Expired as u32),
         "an expired vote lands",
@@ -876,5 +876,11 @@ fn main() {
     );
 
     device.stop();
+    if chain.on_validator() {
+        println!(
+            "\nThe validator put {} transactions in blocks; {} of them failed there, each with the error named above",
+            chain.landed, chain.failed
+        );
+    }
     println!("\n{} checks passed", CHECKS.load(Ordering::Relaxed));
 }

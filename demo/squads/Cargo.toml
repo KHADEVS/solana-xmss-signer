@@ -10,6 +10,8 @@ rust-version = "1.97.1"
 
 # Blueshift's crates are release candidates: pinned exactly, like the lock file.
 [dependencies]
+base64 = "0.22"
+ed25519-dalek = "2"
 mollusk-svm = "=0.16.0"
 serde_json = "1"
 sha2 = "0.10"
@@ -17,7 +19,8 @@ solana-account = "4.3.1"
 solana-address = { version = "2.9.1", features = ["curve25519", "decode"] }
 solana-hash = "4.7.0"
 solana-instruction = "3.4.0"
-solana-message = "4.6.0"
+solana-message = { version = "4.6.0", features = ["wincode"] }
+ureq = { version = "2", default-features = false }
 vector-signer = "=0.2.0-rc.1"
 vector-testing = "=0.2.0-rc.1"
 vector-xmss = "=0.1.0-rc.1"

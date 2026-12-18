@@ -121,6 +121,7 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_emulator_catches.sh` | The emulator test fails on each of 14 faults planted in the app. |
 | `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device's signature approves a proposal through Vector and the funds move; a signature moved to another proposal, changed, replayed or expired is refused. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
 | `scripts/demo_squads_catches.sh` | That run fails when the device signs the wrong thing. |
+| `scripts/demo_squads_validator.sh` | The same run on a local validator (Agave 4.3.0) whose feature set is mainnet's, compared with mainnet's before each run. Every transaction is a signed V1 transaction sent over RPC, and one that a program refuses lands in a block as a failure. |
 
 The reference crates are built from source at pinned versions (`refgen/Cargo.toml`): crates.io
 for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draft.
