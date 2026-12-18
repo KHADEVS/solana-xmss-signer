@@ -1,18 +1,21 @@
 #!/bin/bash
 # Build the portable core and run it against the published known answers.
 #
-#   scripts/test_native.sh [reference dir]
+#   scripts/test_native.sh [vectors dir]
+#
+# The vectors are the copies in test/vectors, checked against their checksums.
 #
 # Build products go to $XMSS_BUILD (default: /root/solana-pq-build), outside
 # the source tree.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-ref="${1:-$here/../ref}"
+vectors="${1:-$here/test/vectors}"
 build="${XMSS_BUILD:-/root/solana-pq-build}"
 mkdir -p "$build"
 
-python3 -I "$here/scripts/kat_to_lines.py" "$ref" "$build/kat.txt"
+(cd "$vectors" && sha256sum --quiet -c SHA256SUMS)
+python3 -I "$here/scripts/kat_to_lines.py" "$vectors" "$build/kat.txt"
 
 cc="${CC:-gcc}"
 flags="-std=c99 -O2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror"

@@ -112,6 +112,23 @@ void xmss_chain(const xmss_params_t *p, const uint8_t *param, uint32_t leaf, uin
 void xmss_node(const xmss_params_t *p, const uint8_t *param, uint8_t level, uint32_t index,
                const uint8_t *left, const uint8_t *right, uint8_t *out);
 
+/* ---- the Merkle tree, as a level-major array of nodes: the 2^h leaves
+ * first, then each level above, the root last. ---- */
+
+/* Number of nodes of the whole tree: 2^(h+1) - 1. */
+size_t xmss_tree_nodes(const xmss_params_t *p);
+
+/* Where level `level` starts in a level-major node array (leaves first,
+ * root last), counted in nodes. */
+size_t xmss_tree_level(const xmss_params_t *p, uint8_t level);
+
+/* Fill the levels above the leaves. `nodes` holds xmss_tree_nodes(p) * n
+ * bytes; its first 2^h nodes are the leaves, already written. */
+void xmss_tree_build(const xmss_params_t *p, const uint8_t *param, uint8_t *nodes);
+
+/* The authentication path of `leaf`: h siblings, level 0 first. */
+void xmss_tree_path(const xmss_params_t *p, const uint8_t *nodes, uint32_t leaf, uint8_t *path);
+
 /* The leaf a one-time signature (salt, elements) commits to for `msg`.
  * Returns 0 if the encoding refuses the salt. */
 int xmss_leaf_from_sig(const xmss_params_t *p, const uint8_t *param, uint32_t leaf,
