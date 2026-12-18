@@ -119,6 +119,8 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_harness_fails.sh` | The vector test fails on each corrupted case file. |
 | `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. |
 | `scripts/test_emulator_catches.sh` | The emulator test fails on each of 14 faults planted in the app. |
+| `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device's signature approves a proposal through Vector and the funds move; a signature moved to another proposal, changed, replayed or expired is refused. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
+| `scripts/demo_squads_catches.sh` | That run fails when the device signs the wrong thing. |
 
 The reference crates are built from source at pinned versions (`refgen/Cargo.toml`): crates.io
 for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draft.
@@ -140,6 +142,7 @@ tools/     xmsstool: salt search, verification, public key
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
 test/      the desktop tests, and the published vectors
 formal/    a TLA+ model of the leaf record
+demo/      a Squads multisig member that votes with the app's key (Rust, Python)
 scripts/   build and test scripts
 ```
 

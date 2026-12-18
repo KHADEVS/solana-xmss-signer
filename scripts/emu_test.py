@@ -264,12 +264,15 @@ def key_status(emu, n, plen):
     }
 
 
-def sign(emu, tools, name, pk, msg, mode=0, expect_leaf=None):
-    """START on screen, the host's search, FINISH, READ. Returns leaf, c, signature."""
+def sign(emu, tools, name, pk, msg, mode=0, expect_leaf=None, seen=None):
+    """START on screen, the host's search, FINISH, READ. Returns leaf, c, signature.
+    `seen`, a list, receives every screen the question showed."""
     _, n, plen, salt_len, _, _ = SCHEMES[name]
     param = pk[n:]
     emu.send(INS_START, msg, p1=mode)
     screens = emu.answer("Sign with")
+    if seen is not None:
+        seen.extend(screens)
     check(shown(screens, "Vector digest" if mode else "Message") == msg.hex(),
           "the screen did not show the message being signed")
     data, sw = emu.recv()
