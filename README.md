@@ -115,6 +115,7 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_reference.sh [--full]` | The C core against Blueshift's crates built from source, on fresh seeds; `--full` covers all 256 leaves of a key. |
 | `scripts/test_state.sh [lives]` | The leaf record under a random host, on a simulated flash that loses power before, during and after writes (seven outcomes) and loses pages at rest. |
 | `scripts/test_state_catches.sh` | The state test fails on each of 12 faults planted in the record code. |
+| `formal/check.sh` | A TLA+ model of the leaf record, checked with TLC: power lost at every step, pages lost at rest, the slot given to another key and back, a host free to send anything. No error over 23.7 million states at the bounds of `formal/Signer.cfg` (two keys, two messages, two counters, two leaves, four record writes, two pages lost). The model fails on each of 9 planted faults, and fails without the person's rule described above, which shows the rule is needed and not decoration. |
 | `scripts/test_harness_fails.sh` | The vector test fails on each corrupted case file. |
 | `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. |
 | `scripts/test_emulator_catches.sh` | The emulator test fails on each of 14 faults planted in the app. |
@@ -129,7 +130,6 @@ for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draf
 - Vector's rule that the last leaf signs only a migration to another key.
 - More than one key at a time.
 - A host library in Rust. `tools/xmsstool.c` is a command-line stand-in.
-- A formal model of the record.
 
 ## Layout
 
@@ -138,7 +138,8 @@ core/      the scheme and the leaf record: portable C99, no allocation
 app/       the Ledger app (Nano S Plus): seed, flash, screen, commands
 tools/     xmsstool: salt search, verification, public key
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
-test/      the desktop tests
+test/      the desktop tests, and the published vectors
+formal/    a TLA+ model of the leaf record
 scripts/   build and test scripts
 ```
 
@@ -153,6 +154,7 @@ scripts/test_all.sh               # and the app in the emulator: the Ledger SDK
 
 Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_app.sh`,
 `test_emulator.sh`, ...). Build products go to `$XMSS_BUILD`, outside the source tree.
+`sh formal/check.sh` runs the model; it needs Java and takes a few minutes.
 
 `scripts/device_install.sh` and `scripts/device_session.py` are for a session on a real
 Nano S Plus. They have not been run on one yet.
