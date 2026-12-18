@@ -1,0 +1,160 @@
+# XMSS Signer
+
+A hardware signer for Solana's stateful post-quantum keys. A Ledger app holds the XMSS secret
+and the leaf counter; a small host tool does the one step a secure element is too slow for.
+
+**Prototype. It has only run in the Ledger emulator so far. Test keys only, never real funds.**
+
+## Why
+
+The hash-based keys being built for Solana (Blueshift's Vector, Anza's draft `xmss` crate) are
+stateful: each leaf of a key may sign once. Two signatures from one leaf give an attacker material
+to forge others. In software, a restored backup, a second machine or a crash between "sign" and
+"save the counter" can reuse a leaf without anyone noticing.
+
+A device that keeps the secret and the counter in the same place, and writes the counter to flash
+before it lets anything out, removes that class of accident. As far as we know, no hardware wallet
+signs these keys yet (December 2026).
+
+## How a signature is made
+
+These schemes use target-sum Winternitz (DKKW25, [eprint 2025/055](https://eprint.iacr.org/2025/055)):
+the signer hashes the message with a salt and retries until the 36 digits of the hash add up to a
+fixed target. With the parameters on Blueshift's main branch, one salt in 884,205 is accepted.
+On a Nano S Plus we measured about 0.3 ms per Keccak with assembly code (in another app of ours),
+so the search alone would take minutes on the device. It needs no secret, so the host does it:
+
+```
+host                                   device
+ |  START(message)  ------------------>  shows the message and the leaf, asks the user
+ |                                       reserves the leaf for this message, in flash
+ |  <------------------  leaf, R0        R0 = H(seed, leaf, message): the salt base
+ |
+ |  searches c < K such that R0 + c is an accepted salt
+ |
+ |  FINISH(c)  ----------------------->  checks c < K and the salt (one hash)
+ |                                       writes c to flash
+ |  <------------------  signature       and only then opens the chains
+```
+
+The signature is complete (leaf, salt, elements, path) and is what the scheme's own verifier
+takes: nothing about the device shows in it.
+
+## Schemes followed
+
+The two code bases do not agree yet, so the core follows three instantiations and the app can
+create a key of any of them.
+
+| | Blueshift 0.3 | Blueshift 0.4 | Anza draft |
+|---|---|---|---|
+| Source | `solana-winternitz` 0.3.0, `solana-xmss` 0.1.0 (crates.io) | `solana-winternitz` main `9b6b82d`, `solana-xmss` PR #1 (`f0cf56d`) | `anza-xyz/cryptography` PR #239 (`d525a54`) |
+| Hash, n, parameter, salt (bytes) | Keccak-256, 23, 18, 21 | Keccak-256, 32, 18, 25 | Keccak-256, 23, 18, 21 |
+| Chains, target sum | 36, 297 | 36, 388 | 36, 297 |
+| Accepted salts | 1 in 111 | 1 in 884,205 | 1 in 111 |
+| Search bound K | 4,096 | 2^25 | 4,096 here (their signer: 2^20) |
+| Leaf number in the message hash | little-endian | little-endian, then the target | big-endian |
+| Digit order | low nibble first | low nibble first | high nibble first |
+| Signature, public key (bytes) | 1,037, 41 | 1,437, 50 | 1,037, 41 |
+
+All three use trees of 256 leaves.
+
+## What the device guarantees
+
+Whatever the host sends, and whenever power is lost:
+
+1. A leaf opens its chains for at most one (message, salt) pair, ever.
+2. A leaf gives out its salt base for at most one message.
+3. The next leaf never goes down.
+
+Asking again for the same message gives the same leaf, the same salt base and the same signature,
+so a lost answer costs nothing. Another message takes a new leaf. Another salt at a signed leaf is
+refused.
+
+The record (next leaf, message, counter) is kept in two flash copies on pages of their own. Every
+change is written to both before anything it allows is released, and a read repairs a copy that
+differs. Losing either copy at any moment, to a write cut short or to a page gone bad, loses
+nothing.
+
+**Restoring a seed.** The secret comes from the device seed (SLIP-10, `44'/501'/account'/"XMSS"'`),
+so a restored seed gives the same key back. The counter does not come back, and the device has no
+way to know which leaves were used. So a key signs nothing until the person holding the device
+sets its first leaf, on screen. A fresh key starts at 0. A restored key must start above every
+leaf it may ever have signed, including signatures that were made but never landed. The start
+only moves up.
+
+The same holds when the slot is given to another key: the app keeps one key and one record today,
+and a key that comes back to the slot is asked for its first leaf again.
+
+## What the host can and cannot do
+
+The host picks the counter `c`, so it picks which accepted salt is used. Our reasoning on what
+that gives it, to be read as reasoning and not as a proof:
+
+- It cannot get two salts for one leaf: the first `c` is written before the chains open, and any
+  other is refused.
+- It cannot learn the salt base of a message without spending the leaf on it: R0 depends on the
+  secret, the leaf and the message, and the leaf is reserved before R0 is returned.
+- It can choose among the accepted salts below K: 37 or 38 of them on average with the bounds
+  above. An attacker who needs a second message with the same codeword as the one the user
+  approved therefore has about 38 targets instead of one: roughly five bits off a second-preimage
+  bound, nothing off the one-time property. K is what keeps that number small, which is why the
+  device enforces it.
+- With Anza's derivation, R0 is the `randomness` their signer starts from and the first accepted
+  counter is the one it would pick, so an honest host produces exactly their signature.
+
+The message shown on screen today is a 32-byte digest. That is blind signing; showing what a
+Vector instruction does is on the list below.
+
+## What is checked
+
+Every script runs on Linux (we use WSL) and prints its counts.
+
+| Script | What it shows |
+|---|---|
+| `scripts/test_native.sh` | The C core against the 70 cases published by the two projects (`test/vectors`): 24 signatures reproduced byte for byte (8 per scheme, the Anza ones from `solana-xmss` PR #2), 46 verification verdicts, and every flipped byte of a signature or key refused. |
+| `scripts/test_reference.sh [--full]` | The C core against Blueshift's crates built from source, on fresh seeds; `--full` covers all 256 leaves of a key. |
+| `scripts/test_state.sh [lives]` | The leaf record under a random host, on a simulated flash that loses power before, during and after writes (seven outcomes) and loses pages at rest. |
+| `scripts/test_state_catches.sh` | The state test fails on each of 12 faults planted in the record code. |
+| `scripts/test_harness_fails.sh` | The vector test fails on each corrupted case file. |
+| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. |
+| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 14 faults planted in the app. |
+
+The reference crates are built from source at pinned versions (`refgen/Cargo.toml`): crates.io
+for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draft.
+
+## Not done yet
+
+- A run on a real device: timings, flash wear, and power actually cut during a signature.
+- A readable display of Vector instructions instead of a digest.
+- Vector's rule that the last leaf signs only a migration to another key.
+- More than one key at a time.
+- A host library in Rust. `tools/xmsstool.c` is a command-line stand-in.
+- A formal model of the record.
+
+## Layout
+
+```
+core/      the scheme and the leaf record: portable C99, no allocation
+app/       the Ledger app (Nano S Plus): seed, flash, screen, commands
+tools/     xmsstool: salt search, verification, public key
+refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
+test/      the desktop tests
+scripts/   build and test scripts
+```
+
+## Build and test
+
+```
+scripts/env_check.sh              # what the scripts expect to find
+scripts/test_all.sh --no-device   # the desktop tests: a C compiler, Python, Rust
+scripts/test_all.sh               # and the app in the emulator: the Ledger SDK
+                                  # (BOLOS_SDK), arm-none-eabi-gcc, Speculos
+```
+
+Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_app.sh`,
+`test_emulator.sh`, ...). Build products go to `$XMSS_BUILD`, outside the source tree.
+
+`scripts/device_install.sh` and `scripts/device_session.py` are for a session on a real
+Nano S Plus. They have not been run on one yet.
+
+The Keccak permutation in `app/src/xkcp/` is from the eXtended Keccak Code Package (CC0).
