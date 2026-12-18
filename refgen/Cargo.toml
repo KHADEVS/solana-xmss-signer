@@ -1,0 +1,26 @@
+[package]
+name = "refgen"
+description = "Makes Blueshift's reference crates sign, to compare the C core with them"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Both generations of the reference, side by side.
+#
+# The first is what crates.io has (solana-winternitz 0.3.0, solana-xmss 0.1.0).
+# The second is not published yet: solana-winternitz 0.4.0 is the head of its
+# repository's main branch, and solana-xmss 0.2.0 the head of its pull request
+# (blueshift-gg/solana-xmss#1, branch feat/target-sum-388). Both are pinned to
+# a commit.
+[dependencies]
+sw03 = { package = "solana-winternitz", version = "=0.3.0", features = ["sign"] }
+sx01 = { package = "solana-xmss", version = "=0.1.0", features = ["sign"] }
+sw04 = { package = "solana-winternitz", version = "=0.4.0", features = ["sign"] }
+sx02 = { package = "solana-xmss", git = "https://github.com/blueshift-gg/solana-xmss", rev = "f0cf56dd628e77d289040dd822f34d5fdf0b0ffd", features = ["sign"] }
+sha3 = "0.10"
+
+[patch.crates-io]
+solana-winternitz = { git = "https://github.com/blueshift-gg/solana-winternitz", rev = "9b6b82d780877448b4b33f15c3d04693a4d39788" }
+
+[profile.release]
+opt-level = 3

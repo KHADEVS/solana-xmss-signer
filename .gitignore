@@ -1,0 +1,7 @@
+target/
+*.o
+*.elf
+build/
+bin/
+debug/
+__pycache__/
