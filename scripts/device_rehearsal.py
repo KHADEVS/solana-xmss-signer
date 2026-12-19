@@ -88,9 +88,9 @@ def answer(emu):
     with urllib.request.urlopen(request, timeout=300):
         pass
     # The session may ask its next question at once: the menu is not waited for.
-    deadline = time.time() + 30
+    deadline = time.monotonic() + 30
     while emu.screen() == last:
-        if time.time() > deadline:
+        if time.monotonic() > deadline:
             raise SystemExit(f"FAIL: the answer changed nothing on the device: {last}")
         time.sleep(0.1)
 
@@ -168,9 +168,9 @@ def main():
                 session.stdin.flush()
 
     try:
-        deadline = time.time() + 600
+        deadline = time.monotonic() + 600
         while not over:
-            if time.time() > deadline:
+            if time.monotonic() > deadline:
                 raise SystemExit("FAIL: the rehearsal did not end")
             hear()
             first = emu.screen()[:1]

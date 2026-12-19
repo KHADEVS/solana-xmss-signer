@@ -324,8 +324,8 @@ class Emulator:
         )
         atexit.register(self.kill)
         self.sock = None
-        deadline = time.time() + 40
-        while time.time() < deadline:
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
             try:
                 self.sock = socket.create_connection(("127.0.0.1", APDU_PORT), timeout=1)
                 break
@@ -398,9 +398,9 @@ class Emulator:
         time.sleep(0.15)
 
     def wait_text(self, text):
-        deadline = time.time() + 30
+        deadline = time.monotonic() + 30
         lines = None
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             try:
                 lines = self.screen()
             except OSError:  # the emulator's own server is not up yet
@@ -414,10 +414,10 @@ class Emulator:
         """The app's setting, as its menu says it: whether it signs what the
         screen cannot explain. `turn` sets it first, with both buttons."""
         def setting():
-            deadline = time.time() + 10
+            deadline = time.monotonic() + 10
             while True:
                 lines = self.screen()
-                if lines[:1] == ["Blind signing"] or time.time() > deadline:
+                if lines[:1] == ["Blind signing"] or time.monotonic() > deadline:
                     return lines
                 time.sleep(0.1)
 
@@ -876,7 +876,7 @@ def run_scheme(elf, tools, work, name, first_run):
         param, sw = emu.recv()
         check(sw == "OK" and len(param) == plen, f"CREATE answered {sw}")
         check(key_status(emu, n, plen) is None, "the key reads as ready before its tree is whole")
-        started = time.time()
+        started = time.monotonic()
         root = None
         for i in range(LEAVES):
             data, sw = emu.call(INS_LEAF)
@@ -887,7 +887,7 @@ def run_scheme(elf, tools, work, name, first_run):
             else:
                 check(len(data) == 4 + n, "a leaf")
         pk = root + param
-        print(f"   key created in {time.time() - started:.1f} s (emulator time)")
+        print(f"   key created in {time.monotonic() - started:.1f} s (emulator time)")
         _, sw = emu.call(INS_LEAF)
         check(sw == "BAD_STATE", "LEAF after the last one")
 
