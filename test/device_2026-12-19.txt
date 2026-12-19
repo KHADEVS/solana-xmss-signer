@@ -162,4 +162,4 @@ migration 1 of 1: the device has to show these screens, and nothing else
    READ (the signature over USB): median 55.7 ms, 55.7 to 55.7
    host search: median 1.1 ms, 1.1 to 1.1
 [session ended with status 0]
-[Typed back: account "CFhR ... Q1yg", new key "this device, tree 1", slot "4000000009" (a zero too many), leaf "9 of 256".]
+[Typed back: account "CFhR ... Q1yg", new key "this device, tree 1", slot "4000000009" (a zero too many), leaf "9 of 256". Asked about the two slots, the person said the screens were right and the typing was not.]

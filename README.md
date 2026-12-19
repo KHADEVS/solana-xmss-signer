@@ -237,7 +237,8 @@ second migration the person typed back what the screens showed, without having b
 The vote, the first and last characters of the multisig or of the account, the transaction's
 number, the new key and the leaf were the ones signed, all three times. The slot was typed
 back right once; the other two times a zero was missing or added (`40000007` for 400000007,
-`4000000009` for 400000009).
+`4000000009` for 400000009). The person puts that down to their typing: the screens, they
+say, were right.
 
 **Two answers were lost, and we do not know why.** Twice, after a plain message was approved on
 the device, the answer never reached the host, and from then on no answer came for any command.
@@ -259,8 +260,6 @@ emulator has not shown it.
 ## Not done yet
 
 - The cause of the two answers lost on the device (above).
-- The last slot shown with its digits in groups: on the device a person miscounted its zeros
-  in two readings of three.
 - On a real device: flash wear, and power actually cut during a signature.
 - A readable display of anything but a Squads vote and a migration to the device's next key:
   other Squads instructions, a transfer, a migration to another device or scheme.
