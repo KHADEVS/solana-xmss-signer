@@ -22,6 +22,15 @@ the emulated device, signs with it the way a host would, and checks:
     (test/vote_cases.txt); the screen says which vote, in which multisig, on
     which transaction, until which slot; a vote that never expires, a vote at
     the key's last leaf and a vote with a key of another scheme are refused;
+  - the key of the next tree, which the device works out a leaf a call, is
+    the one the device seed gives for that tree; a migration of a Vector
+    account (Blueshift 0.3) is signed as the digest Vector gives the
+    transaction that moves the account to that key, computed here on its own
+    and checked first against the answers of Vector's SDK
+    (test/migrate_cases.txt); the screen says which account, to which tree,
+    until which slot; the host names no key, and without the device's own
+    there is nothing to sign; the key's last leaf signs a migration, and the
+    screen says it is the last;
   - the leaf record behaves: same message, same leaf and same signature; a
     second salt, a refused salt and a counter out of bound are turned down;
     a refusal on screen spends nothing; a start only moves up; a restart
@@ -50,16 +59,18 @@ MNEMONIC = (
 APDU_PORT, API_PORT = 9997, 5002
 CLA = 0xE0
 INS_VERSION, INS_KEY, INS_CREATE, INS_LEAF, INS_FIRST = 0x01, 0x10, 0x11, 0x12, 0x13
+INS_NEXT = 0x14
 INS_START, INS_FINISH, INS_READ = 0x20, 0x21, 0x22
 SW = {
     0x9000: "OK", 0x6901: "BUSY", 0x6985: "DENY", 0x6986: "BAD_STATE", 0x6A80: "NOT_ACCEPTED",
     0x6A84: "OUT_OF_BOUND", 0x6A88: "NO_KEY", 0x6A89: "NO_START", 0x6A8A: "RECORD_LOST",
     0x6A8B: "EXHAUSTED", 0x6A8C: "NOT_RESERVED", 0x6A8D: "OTHER_SALT", 0x6A8E: "BAD_LEAF",
     0x6A8F: "NOT_APPROVED", 0x6A90: "NO_EXPIRY", 0x6A91: "OTHER_SCHEME", 0x6A92: "LAST_LEAF",
-    0x6A93: "BLIND_OFF",
+    0x6A93: "BLIND_OFF", 0x6A94: "NO_NEXT",
     0x6700: "BAD_LEN", 0x6A86: "BAD_DATA", 0x6B00: "BAD_P1",
 }
 MODE_VOTE = 2
+MODE_MIGRATE = 3
 SCHEMES = {
     # name: (id on the device, n, P length, salt length, max trials, name on screen)
     "bs03": (0, 23, 18, 21, 4096, "Blueshift 0.3"),
@@ -98,12 +109,11 @@ def device_secret(scheme_id, account, tree):
     ).digest()
 
 
-# ---- a Squads vote, as Vector hashes its transaction -----------------------
+# ---- a Squads vote and a migration, as Vector hashes their transactions ----
 #
-# Written apart from core/squads_vote.c, and in another way: the whole
-# instructions sysvar is built, then what the digest leaves out is cut from
-# it. main() checks it against the answers of Vector's SDK before it is used
-# to judge the device.
+# Written apart from core/, and in another way: the whole instructions sysvar
+# is built, then what the digest leaves out is cut from it. main() checks it
+# against the answers of Vector's SDK before it is used to judge the device.
 
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -129,6 +139,44 @@ SQUADS = address("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf")
 INSTRUCTIONS_SYSVAR = address("Sysvar1nstructions1111111111111111111111111")
 VOTE_SIGNATURE_LEN = 1037
 NEVER = (1 << 64) - 1
+WRITABLE, PAYER = 2, 3  # an account's flags: written; written, and it signs the transaction
+
+
+def instruction(accounts, program, data):
+    metas = b"".join(bytes([flags]) + key for flags, key in accounts)
+    return struct.pack("<H", len(accounts)) + metas + program + struct.pack("<H", len(data)) + data
+
+
+def vector_digest(account, nonce, leaf, valid_until, run, after=()):
+    """Vector's digest of the transaction in which `account` signs at `leaf`
+    for the instruction `run` (its program, its accounts, which of them
+    signs, its data), with the instructions `after` behind it."""
+    program, accounts, signer, data = run
+    # One update, of the whole state: the lowest leaf that may sign next.
+    head = bytes([1]) + struct.pack("<HHI", 0, 4, leaf + 1)
+    verify = instruction([(WRITABLE, account), (0, bytes(32))], XMSS_VERIFIER,
+                         head + bytes(VOTE_SIGNATURE_LEN))
+    advance = instruction([(WRITABLE, account), (0, INSTRUCTIONS_SYSVAR)], VECTOR,
+                          bytes([0]) + struct.pack("<Q", valid_until))
+    passthrough = instruction(
+        [(0, INSTRUCTIONS_SYSVAR), (WRITABLE, account), (0, program), *accounts],
+        VECTOR,
+        # Passthrough, one signer, as its vector account, one instruction:
+        # its accounts, one signs, which one; then its data.
+        bytes([1, 1, 0, 1, len(accounts), 1, signer]) + struct.pack("<H", len(data)) + data,
+    )
+    instructions = [verify, advance, passthrough, *after]
+    starts, at = [], 2 + 2 * len(instructions)
+    for one in instructions:
+        starts.append(at)
+        at += len(one)
+    sysvar = (struct.pack("<H", len(instructions)) + b"".join(struct.pack("<H", s) for s in starts)
+              + b"".join(instructions) + struct.pack("<H", 1))  # the Advance is the one running
+    # Not hashed: the Verify's second address, which is the digest, and its signature.
+    digest_at = starts[0] + 2 + 33 + 1
+    signature_at = starts[1] - VOTE_SIGNATURE_LEN
+    hashed = sysvar[:digest_at] + sysvar[digest_at + 32 : signature_at] + sysvar[starts[1] :]
+    return hashlib.sha256(hashlib.sha256(hashed).digest() + nonce).digest()
 
 
 class Vote:
@@ -157,43 +205,80 @@ class Vote:
 
     def digest(self, leaf):
         """Vector's digest of the transaction that casts it with a signature at `leaf`."""
-        def instruction(accounts, program, data):
-            metas = b"".join(bytes([flags]) + key for flags, key in accounts)
-            return struct.pack("<H", len(accounts)) + metas + program + struct.pack("<H", len(data)) + data
-
-        writable = 2
         name = "proposal_reject" if self.reject else "proposal_approve"
         vote = hashlib.sha256(b"global:" + name.encode()).digest()[:8] + b"\0"  # no memo
-        # One update, of the whole state: the lowest leaf that may sign next.
-        head = bytes([1]) + struct.pack("<HHI", 0, 4, leaf + 1)
-        verify = instruction([(writable, self.member), (0, bytes(32))], XMSS_VERIFIER,
-                             head + bytes(VOTE_SIGNATURE_LEN))
-        advance = instruction([(writable, self.member), (0, INSTRUCTIONS_SYSVAR)], VECTOR,
-                              bytes([0]) + struct.pack("<Q", self.valid_until))
-        passthrough = instruction(
-            [(0, INSTRUCTIONS_SYSVAR), (writable, self.member), (0, SQUADS), (0, self.multisig),
-             (writable, self.member), (writable, self.proposal())],
-            VECTOR,
-            # Passthrough, one signer, as its vector account, one instruction:
-            # three accounts, one signs, the second; then its data.
-            bytes([1, 1, 0, 1, 3, 1, 1]) + struct.pack("<H", len(vote)) + vote,
-        )
-        instructions = [verify, advance, passthrough]
-        starts, at = [], 2 + 2 * len(instructions)
-        for one in instructions:
-            starts.append(at)
-            at += len(one)
-        sysvar = (struct.pack("<H", len(instructions)) + b"".join(struct.pack("<H", s) for s in starts)
-                  + b"".join(instructions) + struct.pack("<H", 1))  # the Advance is the one running
-        # Not hashed: the Verify's second address, which is the digest, and its signature.
-        digest_at = starts[0] + 2 + 33 + 1
-        signature_at = starts[1] - VOTE_SIGNATURE_LEN
-        hashed = sysvar[:digest_at] + sysvar[digest_at + 32 : signature_at] + sysvar[starts[1] :]
-        return hashlib.sha256(hashlib.sha256(hashed).digest() + self.nonce).digest()
+        # Squads' vote: the multisig, the member, who signs, the proposal.
+        accounts = [(0, self.multisig), (WRITABLE, self.member), (WRITABLE, self.proposal())]
+        return vector_digest(self.member, self.nonce, leaf, self.valid_until,
+                             (SQUADS, accounts, 1, vote))
 
     def signed(self, leaf):
         """What the XMSS key signs."""
         return hashlib.sha256(b"vector:" + self.digest(leaf)).digest()
+
+
+class Migration:
+    """A vector account that moves to another XMSS key: Vector's Migrate, and
+    in the same transaction the Initialize that brings the key."""
+
+    def __init__(self, account, nonce, payer, valid_until):
+        self.account, self.nonce, self.payer, self.valid_until = account, nonce, payer, valid_until
+
+    def wire(self):
+        """As a host sends it to the device: it names no key."""
+        return self.account + self.nonce + self.payer + struct.pack(">Q", self.valid_until)
+
+    def but(self, **changes):
+        """The same migration with something else in it."""
+        other = Migration(self.account, self.nonce, self.payer, self.valid_until)
+        other.__dict__.update(changes)
+        return other
+
+    @staticmethod
+    def key_hash(public_key):
+        """What Migrate names the new key by. The key as the account holds
+        it: its state, which is its leaf 0, then the public key."""
+        return hashlib.sha256(XMSS_VERIFIER + bytes(4) + public_key).digest()
+
+    def digest(self, public_key, leaf):
+        """Vector's digest of the transaction that moves the account to
+        `public_key`, with a signature at `leaf`."""
+        state_len = struct.pack("<H", 4)
+        migrate = bytes([7]) + state_len + self.key_hash(public_key)
+        initialize = instruction(
+            [(PAYER, self.payer), (WRITABLE, self.account), (0, bytes(32)), (0, XMSS_VERIFIER)],
+            VECTOR, bytes([2]) + state_len + bytes(4) + public_key)
+        return vector_digest(
+            self.account, self.nonce, leaf, self.valid_until,
+            (VECTOR, [(WRITABLE, self.account), (0, XMSS_VERIFIER)], 0, migrate),
+            after=[initialize])
+
+    def signed(self, public_key, leaf):
+        """What the XMSS key signs."""
+        return hashlib.sha256(b"vector:" + self.digest(public_key, leaf)).digest()
+
+
+def check_migration_model(cases, quiet=False):
+    """The model above gives what Vector's SDK gave."""
+    migrations = last = 0
+    with open(cases, encoding="ascii") as lines:
+        for line in lines:
+            words = line.split()
+            account, nonce, payer, public_key = (bytes.fromhex(w) for w in words[1:5])
+            valid_until, leaf = int(words[5]), int(words[6])
+            migration = Migration(account, nonce, payer, valid_until)
+            check(migration.wire()[:96] == account + nonce + payer, f"the wire, case {migrations}")
+            check(Migration.key_hash(public_key).hex() == words[7],
+                  f"the model's key hash, case {migrations}")
+            check(migration.digest(public_key, leaf).hex() == words[8],
+                  f"the model's migration digest, case {migrations}")
+            check(migration.signed(public_key, leaf).hex() == words[9],
+                  f"the model's migration message, case {migrations}")
+            migrations += 1
+            last += leaf == LEAVES - 1
+    check(migrations >= 16 and last > 0, "too few cases to trust the model")
+    if not quiet:
+        print(f"the migration model gives the digests of Vector's SDK ({migrations} cases)")
 
 
 def check_vote_model(cases, quiet=False):
@@ -530,8 +615,8 @@ def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
     ):
         answer, sw = emu.call(INS_START, data, p1=MODE_VOTE)
         check(sw == want and not answer, f"{what} answered {sw}")
-    _, sw = emu.call(INS_START, bytes(32), p1=3)
-    check(sw == "BAD_P1", f"a fourth way to sign answered {sw}")
+    _, sw = emu.call(INS_START, bytes(32), p1=4)
+    check(sw == "BAD_P1", f"a fifth way to sign answered {sw}")
     check(key_status(emu, n, plen)["next"] == first, "a refused vote spent a leaf")
 
     # Refused on screen: nothing spent, nothing to finish.
@@ -595,6 +680,165 @@ def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
     print(f"   Squads votes signed at leaves {first} to {first + 2}: the screen says the vote, the "
           "multisig, the transaction and the last slot; the signature is the one of Vector's digest "
           "for that vote and of no other; blind signing was off")
+
+
+def next_key(emu, name):
+    """NEXT, a leaf a call: the public key of the tree after the slot's."""
+    _, n, plen, _, _, _ = SCHEMES[name]
+    data = b""
+    for i in range(LEAVES):
+        data, sw = emu.call(INS_NEXT, p1=0 if i == 0 else 1)
+        check(sw == "OK" and struct.unpack(">I", data[:4])[0] == i + 1, f"NEXT {i} answered {sw}")
+        check(len(data) == (4 + n + plen if i == LEAVES - 1 else 4),
+              f"NEXT {i} answered {len(data)} bytes")
+    return data[4:]
+
+
+def seed_key(tools, name, account, tree):
+    """The public key the device seed gives for `tree`, built apart from the device."""
+    scheme_id, n, plen, _, _, _ = SCHEMES[name]
+    secret = device_secret(scheme_id, account, tree)
+    if name in ("bs03", "bs04"):
+        return tools.run("refgen", "pk", name, secret.hex())[1]
+    param = hashlib.sha256(b"xmss-signer/param/v1" + secret).digest()[:plen]
+    return tools.run("refgen", "pk", name, secret[:n].hex(), param.hex())[1]
+
+
+def answer_migration(emu, approve=True):
+    return emu.answer("Review", approve=approve, yes="Sign migration", no="Cancel")
+
+
+def migration_shown(screens, migration, tree, leaf):
+    """Whether the screens said this migration, to the key of `tree`, and
+    nothing else. A long value wraps where it has a space, and the space is
+    then not on screen."""
+    def said(title):
+        return shown(screens, title).replace(" ", "")
+
+    last = ",thelast" if leaf == LEAVES - 1 else ""
+    return (
+        "Key migration" in " ".join(screens[0])
+        and said("Account") == base58(migration.account)
+        and said("New key") == f"Thisdevice,tree{tree}"
+        and said("Valid until") == f"slot{migration.valid_until}"
+        and said("Leaf") == f"{leaf}of{LEAVES}{last}"
+    )
+
+
+def sign_migration(emu, tools, name, pk, migration, new_key, tree, expect_leaf, seen=None):
+    """START as a migration on screen, the host's search, FINISH, READ."""
+    _, n, plen, salt_len, _, _ = SCHEMES[name]
+    emu.send(INS_START, migration.wire(), p1=MODE_MIGRATE)
+    screens = answer_migration(emu)
+    if seen is not None:
+        seen.extend(screens)
+    data, sw = emu.recv()
+    check(sw == "OK" and len(data) == 4 + salt_len, f"START of a migration answered {sw}")
+    leaf, r0 = struct.unpack(">I", data[:4])[0], data[4:]
+    check(leaf == expect_leaf, f"migration at leaf {leaf}, expected {expect_leaf}")
+    check(migration_shown(screens, migration, tree, leaf),
+          f"the screen did not show the migration being signed: {screens}")
+    signed = migration.signed(new_key, leaf)
+    c, _ = tools.search(name, pk[n:], leaf, signed, r0)
+    return leaf, c, r0, finish(emu, c), signed
+
+
+def run_migration(emu, tools, name, pk, ref_valid, ref_sign, source, account, tree):
+    """The key after the slot's, and a migration to it: one leaf is spent."""
+    _, n, plen, _, _, _ = SCHEMES[name]
+    first = key_status(emu, n, plen)["next"]
+    tag = lambda what: hashlib.sha256(b"emu migration " + what + name.encode()).digest()  # noqa: E731
+    migration = Migration(tag(b"account"), tag(b"nonce"), tag(b"payer"), 483_167_395)
+    refused = "NO_NEXT" if name == "bs03" else "OTHER_SCHEME"
+
+    # No key was worked out yet: nothing to migrate to, nothing to go on with.
+    answer, sw = emu.call(INS_START, migration.wire(), p1=MODE_MIGRATE)
+    check(sw == refused and not answer, f"a migration before any next key answered {sw}")
+    _, sw = emu.call(INS_NEXT, p1=1)
+    check(sw == "BAD_STATE", f"NEXT going on before it started answered {sw}")
+    _, sw = emu.call(INS_NEXT, p1=2)
+    check(sw == "BAD_P1", f"a third kind of NEXT answered {sw}")
+
+    # The key of the next tree is the one the device seed gives.
+    new_key = next_key(emu, name)
+    check(new_key.hex() == seed_key(tools, name, account, tree + 1),
+          f"the next key is not the one {source} builds from the device seed for tree {tree + 1}")
+    check(new_key != pk, "the next key is the key in the slot")
+    _, sw = emu.call(INS_NEXT, p1=1)
+    check(sw == "BAD_STATE", f"NEXT after the last leaf answered {sw}")
+    st = key_status(emu, n, plen)
+    check(st["pk"] == pk and st["next"] == first, "working out the next key changed the slot")
+    if name != "bs03":
+        # The transaction names the verifier of one scheme.
+        answer, sw = emu.call(INS_START, migration.wire(), p1=MODE_MIGRATE)
+        check(sw == "OTHER_SCHEME" and not answer, f"a migration with a {name} key answered {sw}")
+        print(f"   the key of tree {tree + 1} equals the one {source} builds from the device seed; "
+              "a migration is refused: the transaction names another scheme's verifier")
+        return
+
+    # A key half worked out is no key to migrate to.
+    for i in range(3):
+        _, sw = emu.call(INS_NEXT, p1=0 if i == 0 else 1)
+        check(sw == "OK", f"NEXT started over answered {sw}")
+    answer, sw = emu.call(INS_START, migration.wire(), p1=MODE_MIGRATE)
+    check(sw == "NO_NEXT" and not answer, f"a migration to a key half worked out answered {sw}")
+    check(next_key(emu, name) == new_key, "the next key worked out again is another")
+
+    # A migration is read on the screen: it needs no blind signing.
+    check(not emu.blind(turn=False), "blind signing did not turn off")
+
+    # What is not a migration the device signs: nothing is asked, nothing is spent.
+    for what, data, want in (
+        ("a short migration", migration.wire()[:-1], "BAD_LEN"),
+        ("a long migration", migration.wire() + b"\0", "BAD_LEN"),
+        ("a migration that never expires", migration.but(valid_until=NEVER).wire(), "NO_EXPIRY"),
+    ):
+        answer, sw = emu.call(INS_START, data, p1=MODE_MIGRATE)
+        check(sw == want and not answer, f"{what} answered {sw}")
+    check(key_status(emu, n, plen)["next"] == first, "a refused migration spent a leaf")
+
+    # Refused on screen: nothing spent, nothing to finish.
+    emu.send(INS_START, migration.wire(), p1=MODE_MIGRATE)
+    screens = answer_migration(emu, approve=False)
+    check(migration_shown(screens, migration, tree + 1, first),
+          f"the screen of a migration to refuse: {screens}")
+    _, sw = emu.recv()
+    check(sw == "DENY", f"a migration refused on screen answered {sw}")
+    check(key_status(emu, n, plen)["next"] == first, "a migration refused on screen spent a leaf")
+    _, sw = emu.call(INS_FINISH, be32(0))
+    check(sw == "NOT_APPROVED", f"FINISH after a refused migration answered {sw}")
+
+    # Signed.
+    leaf, c, r0, sig, signed = sign_migration(emu, tools, name, pk, migration, new_key, tree + 1, first)
+    check(tools.verify(name, pk, signed, sig) == f"valid at leaf {leaf}",
+          "the C verifier refuses the migration's signature")
+    check(ref_valid(signed, sig, leaf), f"{source} refuses the migration's signature")
+    check(sig.hex() == ref_sign(signed, sig, leaf), f"not the signature {source} makes for the migration")
+    # It moves this account to this key, and nothing else.
+    others = {
+        "another account": migration.but(account=tag(b"another account")).signed(new_key, leaf),
+        "another nonce": migration.but(nonce=tag(b"another nonce")).signed(new_key, leaf),
+        "another payer": migration.but(payer=tag(b"another payer")).signed(new_key, leaf),
+        "a later last slot": migration.but(valid_until=migration.valid_until + 1).signed(new_key, leaf),
+        "another new key": migration.signed(bytes([new_key[0] ^ 1]) + new_key[1:], leaf),
+        "the key it leaves": migration.signed(pk, leaf),
+        "the bare digest": migration.digest(new_key, leaf),
+    }
+    for what, message in others.items():
+        check(tools.verify(name, pk, message, sig) is None,
+              f"the migration's signature holds for {what}")
+
+    # The same migration again: its leaf, its salt base, its signature.
+    again = sign_migration(emu, tools, name, pk, migration, new_key, tree + 1, first)
+    check(again == (leaf, c, r0, sig, signed), "the same migration gave another answer")
+    check(key_status(emu, n, plen)["next"] == first + 1, "a migration did not take one leaf")
+    _, sw = emu.call(INS_START, tag(b"blind"), p1=1)
+    check(sw == "BLIND_OFF", f"the migration was signed with blind signing on: {sw}")
+    check(emu.blind(turn=True), "blind signing did not turn back on")
+    print(f"   migration signed at leaf {first}: the key of tree {tree + 1} is the one {source} "
+          "builds from the device seed; the screen says the account, the tree and the last slot; "
+          "the signature is the one of Vector's digest for that account and that key, and of no "
+          "other; blind signing was off")
 
 
 def run_scheme(elf, tools, work, name, first_run):
@@ -772,6 +1016,7 @@ def run_scheme(elf, tools, work, name, first_run):
         print("   Vector digest signed at leaf 1; a refusal on screen spent no leaf")
 
         run_votes(emu, tools, name, pk, ref_valid, ref_sign, source)
+        run_migration(emu, tools, name, pk, ref_valid, ref_sign, source, account, tree)
 
         # The start moves up, never down.
         emu.send(INS_FIRST, be32(200))
@@ -809,6 +1054,11 @@ def run_scheme(elf, tools, work, name, first_run):
         _, sw = emu.call(INS_FINISH, be32(c3))
         check(sw == "NOT_APPROVED", f"FINISH right after a restart answered {sw}")
         check(emu.blind(), "the setting did not survive a restart")
+        if name == "bs03":
+            # The next key was kept nowhere: it is worked out again.
+            out = Migration(bytes(32), bytes([1]) * 32, bytes([2]) * 32, 1)
+            answer, sw = emu.call(INS_START, out.wire(), p1=MODE_MIGRATE)
+            check(sw == "NO_NEXT" and not answer, f"a migration right after a restart answered {sw}")
         leaf, c_r, r0_r, sig_r, _, _ = sign(emu, tools, name, pk, m3, expect_leaf=200)
         check((c_r, r0_r, sig_r) == (c3, r0_3, sig3), "after a restart the same message gave another answer")
         m4 = hashlib.sha256(b"emu message 4 " + name.encode()).digest()
@@ -832,8 +1082,21 @@ def run_scheme(elf, tools, work, name, first_run):
             answer, sw = emu.call(INS_START, last.wire(), p1=MODE_VOTE)
             check(sw == "LAST_LEAF" and not answer, f"a vote at the last leaf answered {sw}")
             check(key_status(emu, n, plen)["next"] == LEAVES - 1, "a vote refused at the last leaf spent it")
-        m5 = hashlib.sha256(b"emu message 5 " + name.encode()).digest()
-        leaf, _, _, sig5, _, _ = sign(emu, tools, name, pk, m5, expect_leaf=LEAVES - 1)
+            # A migration does: it is what the last leaf is for, and the screen says so.
+            new_key = next_key(emu, name)
+            check(new_key.hex() == seed_key(tools, name, account, tree + 1),
+                  "the next key worked out after a restart is another")
+            emu.send(INS_START, out.wire(), p1=MODE_MIGRATE)
+            screens = answer_migration(emu, approve=False)
+            check(migration_shown(screens, out, tree + 1, LEAVES - 1),
+                  f"the screen of a migration at the last leaf: {screens}")
+            _, sw = emu.recv()
+            check(sw == "DENY", f"a migration refused at the last leaf answered {sw}")
+            leaf, _, _, sig5, m5 = sign_migration(emu, tools, name, pk, out, new_key, tree + 1,
+                                                  LEAVES - 1)
+        else:
+            m5 = hashlib.sha256(b"emu message 5 " + name.encode()).digest()
+            leaf, _, _, sig5, _, _ = sign(emu, tools, name, pk, m5, expect_leaf=LEAVES - 1)
         check(tools.verify(name, pk, m5, sig5) == f"valid at leaf {LEAVES - 1}", "the last leaf")
         if blueshift:
             ok = tools.ref_verify(name, pk, m5, sig5) == f"valid at leaf {LEAVES - 1}"
@@ -845,7 +1108,12 @@ def run_scheme(elf, tools, work, name, first_run):
         if name == "bs03":
             _, sw = emu.call(INS_START, last.wire(), p1=MODE_VOTE)
             check(sw == "EXHAUSTED", f"a vote on a spent key answered {sw}")
-        print("   last leaf signed; after it the key refuses to start")
+            _, sw = emu.call(INS_START, out.but(valid_until=2).wire(), p1=MODE_MIGRATE)
+            check(sw == "EXHAUSTED", f"another migration on a spent key answered {sw}")
+            print("   the last leaf signs the migration to the next key, and the screen says it is "
+                  "the last; after it the key refuses to start")
+        else:
+            print("   last leaf signed; after it the key refuses to start")
     finally:
         emu.stop()
 
@@ -859,6 +1127,7 @@ def main():
     tools = Tools(tools_dir)
     here = os.path.dirname(os.path.abspath(__file__))
     check_vote_model(os.path.join(here, "..", "test", "vote_cases.txt"))
+    check_migration_model(os.path.join(here, "..", "test", "migrate_cases.txt"))
     for i, name in enumerate(names):
         run_scheme(elf, tools, work, name, first_run=(i == 0))
     print(f"{checks} checks, 0 failures")

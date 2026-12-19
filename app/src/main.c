@@ -30,6 +30,12 @@
  *               Where the key starts. A key signs nothing before it is told,
  *               and its start only ever moves up: a start that is not above
  *               where the key stands changes nothing, and is not asked about.
+ *   INS 0x14  NEXT     P1 = 0 to start, 1 to go on   -> leaves done BE32 [| public key]
+ *               The public key of the tree after the slot's, of the same
+ *               seed: the key an account can migrate to. One leaf a call,
+ *               the last call answers the key. Nothing of it is written: it
+ *               is kept until the app closes, and the tree is built again
+ *               when the key is created for the slot.
  *   INS 0x20  START    32 bytes; P1 = 0 a message, 1 a Vector digest  [approved on screen]
  *                                                    -> leaf BE32 | R0
  *               Blind signing: the screen can show the 32 bytes and nothing of
@@ -43,6 +49,15 @@
  *               signed: which vote, in which multisig, on which transaction,
  *               until which slot. A vote that never expires is refused, and
  *               so is one at the key's last leaf.
+ *             START    P1 = 3 a migration to the next key            [approved on screen]
+ *               account | nonce | payer | last slot BE64  -> leaf BE32 | R0
+ *               Vector's Migrate, and the Initialize that brings the key, in
+ *               one transaction (../core/vector_migrate.h). The host does
+ *               not say which key: it is the one NEXT worked out, so an
+ *               account only ever moves to a key of this device. The screen
+ *               says which account, to which tree, until which slot. One
+ *               that never expires is refused; the key's last leaf may sign
+ *               it, and is kept for it.
  *   INS 0x21  FINISH   c BE32                        -> signature length BE16
  *   INS 0x22  READ     P1 = chunk k                  -> bytes 250 k .. of the signature
  *               leaf BE32 | salt | elements | path: complete, as the verifier takes it.
@@ -65,6 +80,7 @@
 #include "glyphs.h"
 
 #include "squads_vote.h"
+#include "vector_migrate.h"
 #include "xmss_core.h"
 #include "xmss_profiles.h"
 #include "xmss_signer.h"
@@ -77,6 +93,7 @@
 #define INS_CREATE  0x11
 #define INS_LEAF    0x12
 #define INS_FIRST   0x13
+#define INS_NEXT    0x14
 #define INS_START   0x20
 #define INS_FINISH  0x21
 #define INS_READ    0x22
@@ -100,6 +117,7 @@
 #define SW_OTHER_SCHEME 0x6A91
 #define SW_LAST_LEAF    0x6A92
 #define SW_BLIND_OFF    0x6A93
+#define SW_NO_NEXT      0x6A94
 #define SW_BAD_P1       0x6B00
 #define SW_BAD_INS      0x6D00
 #define SW_BAD_CLA      0x6E00
@@ -117,6 +135,7 @@
 #define MODE_MESSAGE 0
 #define MODE_VECTOR  1
 #define MODE_VOTE    2
+#define MODE_MIGRATE 3
 /* What a key that signs 32 bytes signs for a Vector digest: SHA-256 of this, then the digest. */
 static const char VECTOR_PREFIX[] = "vector:";
 
@@ -127,7 +146,8 @@ static const char VECTOR_PREFIX[] = "vector:";
  * own has pages to itself: the key, each copy of the leaf record, the tree,
  * the setting. */
 #define FLASH_PAGE 512
-#define TREE_NODES 511 /* 2^(8+1) - 1 */
+#define TREE_HEIGHT 8
+#define TREE_NODES ((1 << (TREE_HEIGHT + 1)) - 1)
 #define TREE_PAGES ((TREE_NODES * XMSS_MAX_N + FLASH_PAGE - 1) / FLASH_PAGE)
 
 #define KEY_READY 0x584B4559 /* "XKEY" */
@@ -207,7 +227,24 @@ static struct {
     uint8_t ready;
     uint16_t out_len;
     uint8_t out[SIG_MAX];
+    /* the key after the slot's: public, worked out a leaf at a time */
+    uint8_t next_state;
+    uint8_t next_scheme;
+    uint32_t next_account;
+    uint32_t next_tree;
+    uint32_t next_done;
+    uint8_t next_param[XMSS_MAX_PARAM];
+    uint8_t next_stack[TREE_HEIGHT + 1][XMSS_MAX_N]; /* the last node of each level */
+    uint8_t next_key[XMSS_MAX_N + XMSS_MAX_PARAM];   /* root | P */
 } g;
+
+#define NEXT_NONE  0
+#define NEXT_BUSY  1
+#define NEXT_READY 2
+
+/* What the device was told to read, while it is asked about. */
+static sv_vote_t g_vote;
+static vm_migration_t g_migration;
 
 /* ---- small things ------------------------------------------------------ */
 
@@ -448,11 +485,12 @@ static int ask(void (*done)(bool approved))
 }
 
 /* A vote has more to say, and its own two answers: "Approve" and "Reject"
- * are what the vote itself may be. */
+ * are what the vote itself may be. A migration has its own too. */
+static char g_sign[16];
 UX_STEP_NOCB(ux_third_step, bnnn_paging, {.title = g_title[2], .text = g_text[2]});
 UX_STEP_NOCB(ux_fourth_step, bnnn_paging, {.title = g_title[3], .text = g_text[3]});
 UX_STEP_NOCB(ux_fifth_step, bnnn_paging, {.title = g_title[4], .text = g_text[4]});
-UX_STEP_CB(ux_sign_step, pb, choice(true), {&C_icon_validate_14, "Sign vote"});
+UX_STEP_CB(ux_sign_step, pb, choice(true), {&C_icon_validate_14, g_sign});
 UX_STEP_CB(ux_cancel_step, pb, choice(false), {&C_icon_crossmark, "Cancel"});
 UX_FLOW(ux_vote_flow,
         &ux_review_step,
@@ -464,10 +502,28 @@ UX_FLOW(ux_vote_flow,
         &ux_sign_step,
         &ux_cancel_step);
 
+UX_FLOW(ux_migrate_flow,
+        &ux_review_step,
+        &ux_first_step,
+        &ux_second_step,
+        &ux_third_step,
+        &ux_fourth_step,
+        &ux_sign_step,
+        &ux_cancel_step);
+
 static int ask_vote(void (*done)(bool approved))
 {
     g_done = done;
+    strlcpy(g_sign, "Sign vote", sizeof(g_sign));
     ux_flow_init(0, ux_vote_flow, NULL);
+    return 0;
+}
+
+static int ask_migration(void (*done)(bool approved))
+{
+    g_done = done;
+    strlcpy(g_sign, "Sign migration", sizeof(g_sign));
+    ux_flow_init(0, ux_migrate_flow, NULL);
     return 0;
 }
 
@@ -606,6 +662,68 @@ static int key_status(void)
     len += key.p->n;
     memcpy(out + len, info.param, key.p->param_len);
     len += key.p->param_len;
+    return io_send_response_pointer(out, len, SW_OK);
+}
+
+/* ---- the key after this one -------------------------------------------- */
+
+/* Whether the key worked out is the one after the slot's. */
+static bool next_is_for(const key_info_t *info)
+{
+    return g.next_scheme == info->scheme && g.next_account == info->account &&
+           info->tree != UINT32_MAX && g.next_tree == info->tree + 1;
+}
+
+/* One leaf of the next key. Only the last node of each level is kept, and
+ * of the whole tree only the root. */
+static int next_leaf(uint8_t p1)
+{
+    key_info_t info;
+    const xmss_params_t *p;
+    uint8_t secret[32];
+    uint8_t node[XMSS_MAX_N];
+    uint8_t out[4 + XMSS_MAX_N + XMSS_MAX_PARAM];
+    size_t len = 4;
+    uint8_t level = 0;
+
+    if (!key_read(&info)) {
+        return io_send_sw(SW_NO_KEY);
+    }
+    p = scheme_params(info.scheme);
+    if (p1 == 0) {
+        if (info.tree == UINT32_MAX) {
+            return io_send_sw(SW_BAD_DATA);
+        }
+        g.next_state = NEXT_BUSY;
+        g.next_scheme = info.scheme;
+        g.next_account = info.account;
+        g.next_tree = info.tree + 1;
+        g.next_done = 0;
+        derive_secret(g.next_scheme, g.next_account, g.next_tree, secret);
+        derive_param(p, secret, g.next_param);
+    } else if (g.next_state != NEXT_BUSY || !next_is_for(&info)) {
+        return io_send_sw(SW_BAD_STATE);
+    } else {
+        derive_secret(g.next_scheme, g.next_account, g.next_tree, secret);
+    }
+    xmss_leaf(p, secret, g.next_param, g.next_done, node);
+    explicit_bzero(secret, sizeof(secret));
+    /* A leaf closes every pair it is the right half of. */
+    for (uint32_t index = g.next_done; index & 1; index >>= 1) {
+        xmss_node(p, g.next_param, (uint8_t) (level + 1), index >> 1, g.next_stack[level], node,
+                  node);
+        level++;
+    }
+    memcpy(g.next_stack[level], node, p->n);
+    g.next_done++;
+    be32(out, g.next_done);
+    if (g.next_done == ((uint32_t) 1 << p->height)) {
+        memcpy(g.next_key, node, p->n);
+        memcpy(g.next_key + p->n, g.next_param, p->param_len);
+        g.next_state = NEXT_READY;
+        memcpy(out + 4, g.next_key, xmss_pk_len(p));
+        len += xmss_pk_len(p);
+    }
     return io_send_response_pointer(out, len, SW_OK);
 }
 
@@ -783,6 +901,48 @@ static int start(uint8_t mode, const uint8_t *data)
     return ask(start_approved);
 }
 
+/* What the key signs for the vote or the migration read, with a signature
+ * at `leaf`. */
+static void message_at(uint8_t mode, uint32_t leaf, uint8_t msg[XS_MSG_LEN])
+{
+    uint8_t digest[SV_DIGEST_LEN];
+
+    if (mode == MODE_VOTE) {
+        sv_digest(&g_vote, leaf, digest);
+        sv_signed(digest, msg);
+    } else {
+        vm_digest(&g_migration, g.next_key, leaf, digest);
+        vm_signed(digest, msg);
+    }
+}
+
+/* The leaf for what was read, and its message in g.asked_msg. The
+ * transaction names the leaf that signs it, so the same request is another
+ * message at each leaf. Asked again, it is the message its leaf was
+ * reserved for; anything else takes the next leaf. */
+static uint16_t leaf_of(uint8_t mode, const xs_key_t *key, const xs_record_t *record,
+                        uint32_t *leaf)
+{
+    *leaf = record->next_leaf;
+    if (record->status != XS_IDLE) {
+        message_at(mode, record->next_leaf - 1, g.asked_msg);
+        *leaf = leaf_for(record, g.asked_msg);
+    }
+    if (*leaf == record->next_leaf) {
+        if (*leaf >= ((uint32_t) 1 << key->p->height)) {
+            return SW_EXHAUSTED;
+        }
+        /* The last leaf is the key's way out: Vector's Migrate to another
+         * key. A vote signed with it would leave the account no leaf to
+         * leave with. */
+        if (mode == MODE_VOTE && *leaf + 1 == ((uint32_t) 1 << key->p->height)) {
+            return SW_LAST_LEAF;
+        }
+        message_at(mode, *leaf, g.asked_msg);
+    }
+    return SW_OK;
+}
+
 /* A Squads vote: the device builds what it signs from what the vote is. */
 static int start_vote(const uint8_t *data, size_t len)
 {
@@ -790,9 +950,8 @@ static int start_vote(const uint8_t *data, size_t len)
     uint8_t secret[32];
     xs_key_t key;
     xs_record_t record;
-    sv_vote_t vote;
-    uint8_t digest[SV_DIGEST_LEN];
     uint32_t leaf;
+    uint16_t sw;
     int state;
 
     if (!key_open(&info, secret, &key)) {
@@ -804,7 +963,7 @@ static int start_vote(const uint8_t *data, size_t len)
     if (info.scheme != SCHEME_BLUESHIFT_03 || xmss_sig_len(key.p) != SV_SIGNATURE_LEN) {
         return io_send_sw(SW_OTHER_SCHEME);
     }
-    switch (sv_read(data, len, &vote)) {
+    switch (sv_read(data, len, &g_vote)) {
         case SV_OK:
             break;
         case SV_NO_EXPIRY:
@@ -816,45 +975,86 @@ static int start_vote(const uint8_t *data, size_t len)
     if (state != XS_OK) {
         return io_send_sw(sw_of(state));
     }
-    /* The transaction names the leaf that signs it, so the same vote is
-     * another message at each leaf. Asked again, it is the message its leaf
-     * was reserved for; anything else takes the next leaf. */
-    leaf = record.next_leaf;
-    if (record.status != XS_IDLE) {
-        sv_digest(&vote, record.next_leaf - 1, digest);
-        sv_signed(digest, g.asked_msg);
-        leaf = leaf_for(&record, g.asked_msg);
-    }
-    if (leaf == record.next_leaf) {
-        if (leaf >= ((uint32_t) 1 << key.p->height)) {
-            return io_send_sw(SW_EXHAUSTED);
-        }
-        /* The last leaf is the key's way out: Vector's Migrate to another
-         * key. A vote signed with it would leave the account no leaf to
-         * leave with. */
-        if (leaf + 1 == ((uint32_t) 1 << key.p->height)) {
-            return io_send_sw(SW_LAST_LEAF);
-        }
-        sv_digest(&vote, leaf, digest);
-        sv_signed(digest, g.asked_msg);
+    sw = leaf_of(MODE_VOTE, &key, &record, &leaf);
+    if (sw != SW_OK) {
+        return io_send_sw(sw);
     }
     g.asked_leaf = leaf;
     strlcpy(g_action[0], "Review", sizeof(g_action[0]));
     strlcpy(g_action[1], "Squads vote", sizeof(g_action[1]));
     strlcpy(g_title[0], "Vote", sizeof(g_title[0]));
-    strlcpy(g_text[0], vote.reject ? "Reject" : "Approve", sizeof(g_text[0]));
+    strlcpy(g_text[0], g_vote.reject ? "Reject" : "Approve", sizeof(g_text[0]));
     strlcpy(g_title[1], "Multisig", sizeof(g_title[1]));
-    sv_base58(vote.multisig, g_text[1]);
+    sv_base58(g_vote.multisig, g_text[1]);
     strlcpy(g_title[2], "Transaction", sizeof(g_title[2]));
     g_text[2][0] = '#';
-    sv_decimal(vote.index, g_text[2] + 1);
+    sv_decimal(g_vote.index, g_text[2] + 1);
     strlcpy(g_title[3], "Valid until", sizeof(g_title[3]));
     strlcpy(g_text[3], "slot ", sizeof(g_text[3]));
-    sv_decimal(vote.valid_until, g_text[3] + 5);
+    sv_decimal(g_vote.valid_until, g_text[3] + 5);
     strlcpy(g_title[4], "Leaf", sizeof(g_title[4]));
     snprintf(g_text[4], sizeof(g_text[4]), "%u of %u", (unsigned) leaf,
              (unsigned) (1u << key.p->height));
     return ask_vote(start_approved);
+}
+
+/* A migration to the key after this one: the device builds what it signs,
+ * and names the key itself. */
+static int start_migrate(const uint8_t *data, size_t len)
+{
+    key_info_t info;
+    uint8_t secret[32];
+    xs_key_t key;
+    xs_record_t record;
+    uint32_t leaf;
+    uint16_t sw;
+    int state;
+
+    if (!key_open(&info, secret, &key)) {
+        return io_send_sw(SW_NO_KEY);
+    }
+    explicit_bzero(secret, sizeof(secret));
+    /* The transaction names one verifier, for the key that signs and for
+     * the new one, and the lengths of its signatures and keys. */
+    if (info.scheme != SCHEME_BLUESHIFT_03 || xmss_sig_len(key.p) != VM_SIGNATURE_LEN ||
+        xmss_pk_len(key.p) != VM_PUBLIC_KEY_LEN) {
+        return io_send_sw(SW_OTHER_SCHEME);
+    }
+    switch (vm_read(data, len, &g_migration)) {
+        case VM_OK:
+            break;
+        case VM_NO_EXPIRY:
+            return io_send_sw(SW_NO_EXPIRY);
+        default:
+            return io_send_sw(SW_BAD_DATA);
+    }
+    /* Only to the key this device worked out since the app was opened. */
+    if (g.next_state != NEXT_READY || !next_is_for(&info)) {
+        return io_send_sw(SW_NO_NEXT);
+    }
+    state = xs_load(&key, &record);
+    if (state != XS_OK) {
+        return io_send_sw(sw_of(state));
+    }
+    sw = leaf_of(MODE_MIGRATE, &key, &record, &leaf);
+    if (sw != SW_OK) {
+        return io_send_sw(sw);
+    }
+    g.asked_leaf = leaf;
+    strlcpy(g_action[0], "Review", sizeof(g_action[0]));
+    strlcpy(g_action[1], "Key migration", sizeof(g_action[1]));
+    strlcpy(g_title[0], "Account", sizeof(g_title[0]));
+    sv_base58(g_migration.account, g_text[0]);
+    strlcpy(g_title[1], "New key", sizeof(g_title[1]));
+    snprintf(g_text[1], sizeof(g_text[1]), "This device, tree %u", (unsigned) g.next_tree);
+    strlcpy(g_title[2], "Valid until", sizeof(g_title[2]));
+    strlcpy(g_text[2], "slot ", sizeof(g_text[2]));
+    sv_decimal(g_migration.valid_until, g_text[2] + 5);
+    strlcpy(g_title[3], "Leaf", sizeof(g_title[3]));
+    snprintf(g_text[3], sizeof(g_text[3]), "%u of %u%s", (unsigned) leaf,
+             (unsigned) (1u << key.p->height),
+             leaf + 1 == ((uint32_t) 1 << key.p->height) ? ", the last" : "");
+    return ask_migration(start_approved);
 }
 
 static int finish(uint32_t c)
@@ -934,12 +1134,23 @@ static int dispatch(const command_t *cmd)
                 return io_send_sw(SW_BAD_LEN);
             }
             return first(rd32(cmd->data));
+        case INS_NEXT:
+            if (cmd->p1 > 1) {
+                return io_send_sw(SW_BAD_P1);
+            }
+            return next_leaf(cmd->p1);
         case INS_START:
             if (cmd->p1 == MODE_VOTE) {
                 if (cmd->lc != SV_WIRE_LEN || cmd->data == NULL) {
                     return io_send_sw(SW_BAD_LEN);
                 }
                 return start_vote(cmd->data, cmd->lc);
+            }
+            if (cmd->p1 == MODE_MIGRATE) {
+                if (cmd->lc != VM_WIRE_LEN || cmd->data == NULL) {
+                    return io_send_sw(SW_BAD_LEN);
+                }
+                return start_migrate(cmd->data, cmd->lc);
             }
             if (cmd->lc != XS_MSG_LEN || cmd->data == NULL) {
                 return io_send_sw(SW_BAD_LEN);

@@ -121,27 +121,27 @@ FAULTS = [
     # ---- a Squads vote ----
     (
         "the screen says Approve for a rejection",
-        '    strlcpy(g_text[0], vote.reject ? "Reject" : "Approve", sizeof(g_text[0]));\n',
+        '    strlcpy(g_text[0], g_vote.reject ? "Reject" : "Approve", sizeof(g_text[0]));\n',
         '    strlcpy(g_text[0], "Approve", sizeof(g_text[0]));\n',
         ["bs03"],
     ),
     (
         "the screen shows another multisig than the one voted in",
-        "    sv_base58(vote.multisig, g_text[1]);\n",
-        "    sv_base58(vote.multisig, g_text[1]);\n"
+        "    sv_base58(g_vote.multisig, g_text[1]);\n",
+        "    sv_base58(g_vote.multisig, g_text[1]);\n"
         "    g_text[1][5] = g_text[1][5] == 'A' ? 'B' : 'A';\n",
         ["bs03"],
     ),
     (
         "the screen shows another transaction than the one voted on",
-        "    sv_decimal(vote.index, g_text[2] + 1);\n",
-        "    sv_decimal(vote.index + 1, g_text[2] + 1);\n",
+        "    sv_decimal(g_vote.index, g_text[2] + 1);\n",
+        "    sv_decimal(g_vote.index + 1, g_text[2] + 1);\n",
         ["bs03"],
     ),
     (
         "the screen shows another last slot than the vote's",
-        "    sv_decimal(vote.valid_until, g_text[3] + 5);\n",
-        "    sv_decimal(vote.valid_until + 1, g_text[3] + 5);\n",
+        "    sv_decimal(g_vote.valid_until, g_text[3] + 5);\n",
+        "    sv_decimal(g_vote.valid_until + 1, g_text[3] + 5);\n",
         ["bs03"],
     ),
     (
@@ -152,26 +152,26 @@ FAULTS = [
     ),
     (
         "the opposite vote is signed",
-        "        sv_digest(&vote, leaf, digest);\n        sv_signed(digest, g.asked_msg);\n    }\n",
-        "        vote.reject ^= 1;\n        sv_digest(&vote, leaf, digest);\n"
-        "        vote.reject ^= 1;\n        sv_signed(digest, g.asked_msg);\n    }\n",
+        "        sv_digest(&g_vote, leaf, digest);\n        sv_signed(digest, msg);\n",
+        "        g_vote.reject ^= 1;\n        sv_digest(&g_vote, leaf, digest);\n"
+        "        g_vote.reject ^= 1;\n        sv_signed(digest, msg);\n",
         ["bs03"],
     ),
     (
         "the vote's transaction names another leaf than the one that signs",
-        "        sv_digest(&vote, leaf, digest);\n",
-        "        sv_digest(&vote, leaf + 1, digest);\n",
+        "        sv_digest(&g_vote, leaf, digest);\n",
+        "        sv_digest(&g_vote, leaf + 1, digest);\n",
         ["bs03"],
     ),
     (
         "the same vote asked again takes a new leaf",
-        "        leaf = leaf_for(&record, g.asked_msg);\n",
+        "        *leaf = leaf_for(record, g.asked_msg);\n",
         "        (void) leaf_for;\n",
         ["bs03"],
     ),
     (
         "a vote takes the key's last leaf",
-        "        if (leaf + 1 == ((uint32_t) 1 << key.p->height)) {\n",
+        "        if (mode == MODE_VOTE && *leaf + 1 == ((uint32_t) 1 << key->p->height)) {\n",
         "        if (0) {\n",
         ["bs03"],
     ),
@@ -198,6 +198,59 @@ FAULTS = [
         "    io_init();\n    menu();\n",
         "    io_init();\n    {\n        uint32_t off = 0;\n"
         "        nvm_write((void *) &N_nv.blind, &off, sizeof(off));\n    }\n    menu();\n",
+        ["bs03"],
+    ),
+    (
+        "the next key is of another tree than the one after the slot's",
+        "        derive_secret(g.next_scheme, g.next_account, g.next_tree, secret);\n"
+        "        derive_param(p, secret, g.next_param);\n",
+        "        derive_secret(g.next_scheme, g.next_account, g.next_tree + 1, secret);\n"
+        "        derive_param(p, secret, g.next_param);\n",
+        ["bs03"],
+    ),
+    (
+        "a migration is put to the user with no key of the device to move to",
+        "    if (g.next_state != NEXT_READY || !next_is_for(&info)) {\n",
+        "    if (0) {\n",
+        ["bs03"],
+    ),
+    (
+        "the migration signed names another key than the device's next",
+        "        vm_digest(&g_migration, g.next_key, leaf, digest);\n",
+        "        g.next_key[0] ^= 1;\n        vm_digest(&g_migration, g.next_key, leaf, digest);\n"
+        "        g.next_key[0] ^= 1;\n",
+        ["bs03"],
+    ),
+    (
+        "the screen shows another account than the one that moves",
+        "    sv_base58(g_migration.account, g_text[0]);\n",
+        "    sv_base58(g_migration.account, g_text[0]);\n"
+        "    g_text[0][5] = g_text[0][5] == 'A' ? 'B' : 'A';\n",
+        ["bs03"],
+    ),
+    (
+        "the screen shows another last slot than the migration's",
+        "    sv_decimal(g_migration.valid_until, g_text[2] + 5);\n",
+        "    sv_decimal(g_migration.valid_until + 1, g_text[2] + 5);\n",
+        ["bs03"],
+    ),
+    (
+        "a migration that never expires is put to the user",
+        "        case VM_NO_EXPIRY:\n            return io_send_sw(SW_NO_EXPIRY);\n",
+        "        case VM_NO_EXPIRY:\n            break;\n",
+        ["bs03"],
+    ),
+    (
+        "a key of another scheme is asked to migrate",
+        "    if (info.scheme != SCHEME_BLUESHIFT_03 || xmss_sig_len(key.p) != VM_SIGNATURE_LEN ||\n"
+        "        xmss_pk_len(key.p) != VM_PUBLIC_KEY_LEN) {\n",
+        "    if (0) {\n",
+        ["anza03"],
+    ),
+    (
+        "the screen does not say that the leaf is the key's last",
+        '             leaf + 1 == ((uint32_t) 1 << key.p->height) ? ", the last" : "");\n',
+        '             "");\n',
         ["bs03"],
     ),
 ]

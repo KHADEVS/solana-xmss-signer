@@ -104,17 +104,18 @@ that gives it, to be read as reasoning and not as a proof:
 
 ## What the user reads
 
-The app signs 32 bytes, asked for in one of three ways.
+The app signs 32 bytes, asked for in one of four ways.
 
 | Asked as | The screen shows | What is signed |
 |---|---|---|
 | a message | "Message" and the 32 bytes in hex | the bytes |
 | a Vector digest | "Vector digest" and the 32 bytes in hex | SHA-256("vector:" \|\| digest) |
 | a Squads vote | the vote: approve or reject, the multisig, the transaction's number, the last slot | SHA-256("vector:" \|\| digest), the digest being the one of the vote's transaction |
+| a migration | the account that moves, the tree of the device's key it moves to, the last slot | SHA-256("vector:" \|\| digest), the digest being the one of the migration's transaction |
 
 The first two are blind signing: hex says nothing of what a transaction does. The app refuses
 both until the person turns "Blind signing" on in its menu, with both buttons. The setting is off
-on a new install, it is kept in flash, and a vote never needs it.
+on a new install, it is kept in flash, and neither a vote nor a migration needs it.
 
 For a Squads v4 vote cast through Vector, the device is not given a digest. The host sends what
 the vote is, 114 bytes: the member's vector account and its nonce, the multisig, the
@@ -152,6 +153,40 @@ somewhere else, as for any Squads vote. Nor can the device tell a slot from a ti
 last slot, and that there is one. The member's own address is not on the screen either: a key
 that holds two vector accounts in one multisig is not told which of them votes.
 
+**Moving to another key.** A key has 256 leaves, so an account that lasts has to move to
+another key: Vector's `Migrate`. Of all an account signs it matters most, since the key it names
+owns the account afterwards, and as a digest it would be 64 characters of hex. Here the host does
+not name the new key at all. The device works out the public key of the next tree of its own seed
+(`NEXT`, a leaf a call, nothing written), and the only migration it signs is the one to that key.
+The host sends 104 bytes: the account, its nonce, who pays, the last slot. The device builds the
+`Migrate` and, after it, the `Initialize` that brings the key (`core/vector_migrate.c`). Both go
+in one transaction, as Vector's Readme asks: "A key its verifier refuses then fails the whole
+transaction, and the account keeps its key. Named alone, it waits for a key that never lands."
+
+The screens of a migration, as the emulator shows them:
+
+```
+Review         Key migration
+Account        Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed
+New key        This device, tree 1
+Valid until    slot 483167395
+Leaf           0 of 256
+Sign migration
+Cancel
+```
+
+- The key's last leaf signs a migration, and the screen then says "255 of 256, the last". It has
+  one try. Vector refuses a transaction after its last slot, and at the last leaf no leaf is
+  left to sign another: better to move while leaves remain.
+- A migration that never expires is refused, as a vote is.
+- Once the account has moved, the new key is created in the device's slot as any key is, from
+  the same seed and for the tree the screen named. Like any new key it starts at its leaf 0.
+- Who pays is in what is signed and not on the screen. The transaction needs that payer's
+  signature. In Vector's code the payer covers the rent if the new key makes the account longer,
+  and has no other part.
+- The device cannot move an account to a key of another device, or of another scheme: such a
+  migration is still a digest.
+
 Everything else a vector account does is still signed as a digest.
 
 ## What is checked
@@ -168,8 +203,8 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_harness_fails.sh` | The vector test fails on each corrupted case file. |
 | `scripts/test_vote.sh` | The device's reading of a Squads vote against Vector's SDK. For 64 votes (`test/vote_cases.txt`, written by `vector-signer` 0.2.0-rc.1 through `demo/squads`), the C code finds the same proposal address, the same digest and the same message to sign from the 114 bytes a host sends, and every one of those bytes reaches the digest. The test fails on each of 15 changed cases. `scripts/vote_cases.sh` makes the cases again with the SDK and compares. |
 | `scripts/test_migrate.sh` | The device's reading of a migration to another XMSS key against Vector's SDK. For 48 migrations (`test/migrate_cases.txt`, written and made again the same way), the C code finds the same hash of the new key, the same digest and the same message to sign from the 104 bytes a host sends and the new public key. Every one of those bytes, every byte of the key and the leaf reach the digest. The test fails on each of 11 changed cases. |
-| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. Blind signing is off on a new install: a message and a Vector digest are refused and nothing is asked until the menu turns it on, the votes are signed with it off, and the setting survives a restart and a new key. |
-| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 27 faults planted in the app, 10 of them in the vote and 3 in the blind-signing setting. |
+| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. Blind signing is off on a new install: a message and a Vector digest are refused and nothing is asked until the menu turns it on, the votes are signed with it off, and the setting survives a restart and a new key. The key of the next tree, worked out by the app a leaf a call, is the one that crate builds from the seed for that tree. A migration is shown in words and signed as Vector's digest of the transaction that moves the account to that key, computed apart from the app in code checked first against the SDK's answers; the signature holds for that account and that key and for no neighbour of them. Without the device's own next key, or after a restart, there is nothing to sign. The key's last leaf, which no vote takes, signs a migration. |
+| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 35 faults planted in the app, 10 of them in the vote, 8 in the migration and 3 in the blind-signing setting. |
 | `scripts/device_rehearsal.sh` | The session written for a real device (`device_session.py`), run against the emulator through the same USB library, with a script in the person's place. It creates a key, signs two votes only if the screens are the ones the session printed, turns blind signing on when the session asks for it, and approves three messages shown in hex. Every signature verifies with the C verifier and with Blueshift's crate. With another vote expected than the one shown, the vote is cancelled on the device and the session stops. It rehearses the session's code and measures nothing. |
 | `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device shows the vote and its signature approves a proposal through Vector: the funds move. A signature moved to another proposal, changed, replayed or expired is refused, and so is one the user read as a rejection, put in the transaction that approves. Every vote is signed with blind signing off. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
 | `scripts/demo_squads_catches.sh` | That run fails when the device is shown another vote than the one to cast. |
@@ -181,8 +216,9 @@ for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draf
 ## Not done yet
 
 - A run on a real device: timings, flash wear, and power actually cut during a signature.
-- A readable display of anything but a Squads vote: other Squads instructions, a transfer, a
-  migration.
+- A readable display of anything but a Squads vote and a migration to the device's next key:
+  other Squads instructions, a transfer, a migration to another device or scheme.
+- A migration on a real device, and in the session written for one (`device_session.py`).
 - The rule that the last leaf signs only a migration to another key, for digests: a vote refuses
   the last leaf, a digest signed blind still takes it.
 - More than one key at a time.
