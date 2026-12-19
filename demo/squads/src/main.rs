@@ -1,7 +1,7 @@
 //! A Squads v4 multisig member whose key lives in a Ledger app and signs with
 //! XMSS, a hash-based post-quantum scheme.
 //!
-//!     squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]
+//!     squads-demo [--library] [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]
 //!     squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>
 //!     squads-demo vote-vectors <cases>
 //!     squads-demo migrate-vectors <cases>
@@ -10,6 +10,12 @@
 //! and its config account, as mainnet has them. The verifier is Blueshift's
 //! build of `vector-xmss`. The device command is `device.py`, which drives
 //! the app in the Ledger emulator.
+//!
+//! With `--library` the app's commands are sent by the Rust library of this
+//! repository (`host/`): it searches the salts, checks each signature, and
+//! is handed the message Vector's SDK wants signed before the device is
+//! asked. `device.py` is then started with `--person`: it reads the screens
+//! and presses the buttons, and sends the app nothing.
 //!
 //! The run creates a 2-of-3 multisig on the real Squads program. One member
 //! is a Vector account whose key is the device's XMSS key; the two others
@@ -62,6 +68,7 @@ use solana_instruction::{AccountMeta, Instruction};
 use solana_message::v1::{Message, TransactionConfig, MAX_TRANSACTION_SIZE, SIGNATURE_SIZE};
 use vector_signer::{prepare, signed_hash, Account as VectorKey, Options, Prepared, VectorError};
 use vector_xmss::{Leaf, Xmss, XmssError, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+use xmss_signer_host as host;
 
 const SYSTEM: Address = address!("11111111111111111111111111111111");
 const SOL: u64 = 1_000_000_000;
@@ -87,6 +94,12 @@ fn check(ok: bool, failure: &str) {
     }
 }
 
+/// A check that did not hold.
+fn fail(failure: &str) -> ! {
+    check(false, failure);
+    unreachable!()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -107,45 +120,14 @@ fn sol(lamports: u64) -> String {
 
 // ---- the device -----------------------------------------------------------
 
-/// The app in the Ledger emulator, behind `device.py`.
-struct Device {
+/// `device.py`: the app in the Ledger emulator, and whoever answers on it.
+struct Script {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
 
-/// A signature, the 32 bytes it is of, and what the screen showed before
-/// the user approved.
-struct Signed {
-    signature: Vec<u8>,
-    message: Vec<u8>,
-    screens: Vec<(String, String)>,
-}
-
-impl Device {
-    /// Starts it, and waits for its key.
-    fn start(command: &[String]) -> (Self, [u8; PUBLIC_KEY_LEN]) {
-        let mut child = Command::new(&command[0])
-            .args(&command[1..])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the device command starts");
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut device = Self {
-            child,
-            stdin,
-            stdout,
-        };
-        let answer = device.read();
-        let Some(key) = answer.strip_prefix("ready ") else {
-            panic!("the device answered {answer:?}");
-        };
-        let key = unhex(key).try_into().expect("a public key of 41 bytes");
-        (device, key)
-    }
-
+impl Script {
     fn read(&mut self) -> String {
         let mut line = String::new();
         self.stdout
@@ -158,20 +140,183 @@ impl Device {
         line.trim_end().to_string()
     }
 
-    fn ask(&mut self, line: &str) -> String {
+    fn tell(&mut self, line: &str) {
         writeln!(self.stdin, "{line}").expect("the device listens");
+    }
+
+    fn ask(&mut self, line: &str) -> String {
+        self.tell(line);
         self.read()
+    }
+
+    /// What the person says once a question on the device is answered:
+    /// whether its screens were the ones expected, and the screens.
+    fn screens(&mut self) -> (bool, Vec<(String, String)>) {
+        let answer = self.read();
+        let (word, screens) = answer.split_once(' ').unwrap_or((answer.as_str(), "[]"));
+        check(
+            matches!(word, "read" | "mismatch" | "approved"),
+            "the person at the device did not answer",
+        );
+        (
+            word != "mismatch",
+            serde_json::from_str(screens).expect("screens"),
+        )
+    }
+}
+
+/// The app in the Ledger emulator, and who sends it its commands.
+struct Device {
+    script: Script,
+    /// With `--library`: the Rust library (`host/`) sends the commands and
+    /// searches the salts, and `device.py --person` only reads the screens
+    /// and presses the buttons. Without: `device.py` does it all, in the
+    /// test's own Python and with `xmsstool`.
+    library: Option<host::Device<host::Speculos>>,
+    /// The key in the device's slot, and its tree.
+    key: Vec<u8>,
+    tree: u32,
+}
+
+/// A signature, the 32 bytes it is of, and what the screen showed before
+/// the user approved.
+struct Signed {
+    signature: Vec<u8>,
+    message: Vec<u8>,
+    screens: Vec<(String, String)>,
+}
+
+impl Device {
+    /// Starts it, and waits for its key.
+    fn start(command: &[String], library: bool) -> (Self, [u8; PUBLIC_KEY_LEN]) {
+        let person: &[&str] = if library { &["--person"] } else { &[] };
+        let mut child = Command::new(&command[0])
+            .args(&command[1..])
+            .args(person)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the device command starts");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut script = Script {
+            child,
+            stdin,
+            stdout,
+        };
+        let answer = script.read();
+        let mut device = Self {
+            script,
+            library: None,
+            key: Vec::new(),
+            tree: 0,
+        };
+        if !library {
+            let Some(key) = answer.strip_prefix("ready ") else {
+                panic!("the device answered {answer:?}");
+            };
+            device.key = unhex(key);
+            let key = unhex(key).try_into().expect("a public key of 41 bytes");
+            return (device, key);
+        }
+        // A blank device, and its command port: the library's from here on.
+        let Some(port) = answer.strip_prefix("person ") else {
+            panic!("the device answered {answer:?}");
+        };
+        let port: u16 = port.parse().expect("a port");
+        let speculos =
+            host::Speculos::connect(("127.0.0.1", port)).expect("the emulator's command port");
+        match host::Device::open(speculos) {
+            Ok(app) => device.library = Some(app),
+            Err(error) => fail(&format!("the app does not answer: {error}")),
+        }
+        let key = device.create(0);
+        (device, key)
+    }
+
+    /// With the library: creates the key of `tree` in the device's slot, as
+    /// the user approves it on screen, and starts it at leaf 0.
+    fn create(&mut self, tree: u32) -> [u8; PUBLIC_KEY_LEN] {
+        let app = self.library.as_mut().expect("the library");
+        self.script.tell("approve Create");
+        let key = app
+            .create_key(host::Scheme::Blueshift03, 0, tree, |_| ())
+            .unwrap_or_else(|error| fail(&format!("the key was not created: {error}")));
+        self.script.screens();
+        self.script.tell("approve Set the");
+        let first = app
+            .set_first_leaf(0)
+            .unwrap_or_else(|error| fail(&format!("the first leaf was not set: {error}")));
+        self.script.screens();
+        check(first == 0, "the new key does not start at leaf 0");
+        // The key is the one the device seed gives, as Blueshift's crate builds it.
+        let seed = self.script.ask(&format!("seedkey {tree}"));
+        check(
+            seed.strip_prefix("seedkey ") == Some(hex(&key.public_key).as_str()),
+            "the public key is not the one of the device seed",
+        );
+        self.tree = tree;
+        self.key = key.public_key.clone();
+        key.public_key.try_into().expect("a public key of 41 bytes")
+    }
+
+    /// With the library: what it handed over for a question the person
+    /// read, once the person has said what the screens showed and both
+    /// verifiers have taken the signature. `shown` is what failed if the
+    /// screens were not the ones expected.
+    fn handed(
+        &mut self,
+        result: Result<host::Signature, host::Error>,
+        leaf: u32,
+        shown: &str,
+    ) -> Signed {
+        let signature = match result {
+            Ok(signature) => Some(signature),
+            Err(host::Error::Refused(host::Refusal::Denied)) => None,
+            // The device was not asked, or did not answer: the person has
+            // nothing to say.
+            Err(error) => fail(&format!("the device did not sign: {error}")),
+        };
+        let (as_expected, screens) = self.script.screens();
+        check(as_expected, shown);
+        let Some(signature) = signature else {
+            fail("the device did not sign: cancelled on the device");
+        };
+        check(
+            signature.leaf == leaf,
+            "the device signed at another leaf than the transaction names",
+        );
+        // The C verifier of this repository, and Blueshift's solana-xmss crate.
+        let both = format!(
+            "check {} {} {} {leaf}",
+            hex(&self.key),
+            hex(&signature.message),
+            hex(&signature.bytes)
+        );
+        check(
+            self.script.ask(&both) == "valid",
+            "a verifier refuses the device's signature",
+        );
+        Signed {
+            signature: signature.bytes,
+            message: signature.message.to_vec(),
+            screens,
+        }
     }
 
     /// The leaf the device would sign with next.
     fn next_leaf(&mut self) -> u32 {
-        let answer = self.ask("next");
+        if let Some(app) = &mut self.library {
+            let key = app.key().ok().flatten().expect("the device's key");
+            return key.next_leaf;
+        }
+        let answer = self.script.ask("next");
         answer.strip_prefix("next ").expect("next").parse().unwrap()
     }
 
     /// The device's answer to `request`: a signature at `leaf`.
     fn signed(&mut self, request: &str, leaf: u32) -> Signed {
-        let answer = self.ask(request);
+        let answer = self.script.ask(request);
         let mut words = answer.splitn(5, ' ');
         check(words.next() == Some("signed"), "the device did not sign");
         check(
@@ -190,30 +335,66 @@ impl Device {
 
     /// The user reads `vote` on the device and signs it.
     fn vote(&mut self, vote: &Vote) -> Signed {
-        self.signed(&format!("vote {} {}", vote.told(), vote.leaf), vote.leaf)
+        let Some(app) = &mut self.library else {
+            return self.signed(&format!("vote {} {}", vote.told(), vote.leaf), vote.leaf);
+        };
+        self.script
+            .tell(&format!("read vote {} {} sign", vote.told(), vote.leaf));
+        // The library holds what the device will sign against the message
+        // Vector's SDK gives the transaction, before the device is asked.
+        let result = app.sign_vote_for(&vote.for_device(), &vote.prepared.messages[0]);
+        self.handed(
+            result,
+            vote.leaf,
+            "the screen did not show the vote of this transaction, and nothing else",
+        )
     }
 
     /// The user reads `vote` on the device and cancels. Returns the device's
     /// next leaf.
     fn cancel(&mut self, vote: &Vote) -> u32 {
-        let answer = self.ask(&format!("cancel {}", vote.told()));
-        answer
-            .strip_prefix("refused ")
-            .expect("refused")
-            .parse()
-            .unwrap()
+        let Some(app) = &mut self.library else {
+            let answer = self.script.ask(&format!("cancel {}", vote.told()));
+            return answer
+                .strip_prefix("refused ")
+                .expect("refused")
+                .parse()
+                .unwrap();
+        };
+        self.script
+            .tell(&format!("read vote {} {} cancel", vote.told(), vote.leaf));
+        let result = app.sign_vote_for(&vote.for_device(), &vote.prepared.messages[0]);
+        check(
+            matches!(result, Err(host::Error::Refused(host::Refusal::Denied))),
+            "a vote cancelled on the device was not refused",
+        );
+        let (as_expected, _) = self.script.screens();
+        check(as_expected, "the screen did not show the vote to cancel");
+        self.next_leaf()
     }
 
     /// The user approves `bytes` on the device as a plain message, which it
     /// signs as they are at `leaf`.
     fn message(&mut self, bytes: &[u8; 32], leaf: u32) -> Signed {
-        self.signed(&format!("message {} {leaf}", hex(bytes)), leaf)
+        let Some(app) = &mut self.library else {
+            return self.signed(&format!("message {} {leaf}", hex(bytes)), leaf);
+        };
+        self.script
+            .tell(&format!("read message {} {leaf}", hex(bytes)));
+        let result = app.sign_message(bytes);
+        self.handed(result, leaf, "the screen did not show the bytes to sign")
     }
 
     /// Whether the device, its blind signing off, refuses to sign `bytes`
     /// as a plain message, and asks nothing.
     fn message_refused(&mut self, bytes: &[u8; 32], leaf: u32) -> bool {
-        self.ask(&format!("message {} {leaf}", hex(bytes))) == "blind off"
+        if let Some(app) = &mut self.library {
+            return matches!(
+                app.sign_message(bytes),
+                Err(host::Error::Refused(host::Refusal::BlindSigningOff))
+            );
+        }
+        self.script.ask(&format!("message {} {leaf}", hex(bytes))) == "blind off"
     }
 
     /// What the device's menu says of blind signing. `turn` sets it first.
@@ -223,7 +404,7 @@ impl Device {
             Some(true) => "blind on",
             Some(false) => "blind off",
         };
-        match self.ask(request).as_str() {
+        match self.script.ask(request).as_str() {
             "blind on" => true,
             "blind off" => false,
             other => panic!("the device answered {other:?}"),
@@ -233,14 +414,27 @@ impl Device {
     /// The public key of the tree after the device's key, which the device
     /// works out from its own seed.
     fn next_key(&mut self) -> [u8; PUBLIC_KEY_LEN] {
-        let answer = self.ask("nextkey");
-        let key = answer.strip_prefix("nextkey ").expect("nextkey");
-        unhex(key).try_into().expect("a public key of 41 bytes")
+        let Some(app) = &mut self.library else {
+            let answer = self.script.ask("nextkey");
+            let key = answer.strip_prefix("nextkey ").expect("nextkey");
+            return unhex(key).try_into().expect("a public key of 41 bytes");
+        };
+        let key = app
+            .next_key(|_| ())
+            .unwrap_or_else(|error| fail(&format!("no next key: {error}")));
+        let seed = self.script.ask(&format!("seedkey {}", self.tree + 1));
+        check(
+            seed.strip_prefix("seedkey ") == Some(hex(&key).as_str()),
+            "the next key is not the one of the device seed",
+        );
+        key.try_into().expect("a public key of 41 bytes")
     }
 
     /// The user reads on the device that `account` moves to the device's
     /// next key, and signs it. The device is told which account, its nonce,
-    /// who pays and the last slot: not the key.
+    /// who pays and the last slot: not the key. `expected` is what Vector's
+    /// SDK wants signed for that move: the library is handed it, and asks
+    /// the device only if that is what the device would sign.
     fn migrate(
         &mut self,
         account: &Address,
@@ -248,27 +442,47 @@ impl Device {
         payer: &Address,
         valid_until: u64,
         leaf: u32,
+        expected: &[u8],
     ) -> Signed {
-        let request = format!(
-            "migrate {} {} {} {valid_until} {leaf}",
+        let told = format!(
+            "{} {} {} {valid_until}",
             hex(account.as_ref()),
             hex(nonce),
             hex(payer.as_ref()),
         );
-        self.signed(&request, leaf)
+        let Some(app) = &mut self.library else {
+            return self.signed(&format!("migrate {told} {leaf}"), leaf);
+        };
+        self.script
+            .tell(&format!("read migrate {told} {} {leaf}", self.tree + 1));
+        let migration = host::Migration {
+            account: account.to_bytes(),
+            nonce: *nonce,
+            payer: payer.to_bytes(),
+            valid_until,
+        };
+        let result = app.sign_migration_for(&migration, expected);
+        self.handed(
+            result,
+            leaf,
+            "the screen did not show this migration, and nothing else",
+        )
     }
 
     /// The device creates its next key in its slot, and starts it at leaf 0.
     /// Returns that key.
     fn become_next(&mut self) -> [u8; PUBLIC_KEY_LEN] {
-        let answer = self.ask("become");
+        if self.library.is_some() {
+            return self.create(self.tree + 1);
+        }
+        let answer = self.script.ask("become");
         let key = answer.strip_prefix("ready ").expect("ready");
         unhex(key).try_into().expect("a public key of 41 bytes")
     }
 
     fn stop(mut self) {
-        let _ = writeln!(self.stdin, "quit");
-        let _ = self.child.wait();
+        self.script.tell("quit");
+        let _ = self.script.child.wait();
     }
 }
 
@@ -348,6 +562,19 @@ impl Vote {
             if self.approve { "approve" } else { "reject" },
             self.valid_until,
         )
+    }
+
+    /// The vote as the library takes one.
+    fn for_device(&self) -> host::Vote {
+        host::Vote {
+            member: self.member.to_bytes(),
+            nonce: self.nonce,
+            multisig: self.multisig.to_bytes(),
+            transaction: self.index,
+            bump: self.bump,
+            reject: !self.approve,
+            valid_until: self.valid_until,
+        }
     }
 
     /// What the device has to show for it, screen after screen.
@@ -588,13 +815,17 @@ fn main() {
     if args.first().map(String::as_str) == Some("migrate-vectors") && args.len() == 2 {
         return vectors::print_migrations(args[1].parse().expect("a number of cases"));
     }
+    let library = args.first().map(String::as_str) == Some("--library");
+    if library {
+        args.remove(0);
+    }
     let mut url = None;
     if args.first().map(String::as_str) == Some("--validator") && args.len() > 1 {
         url = Some(args.remove(1));
         args.remove(0);
     }
     if args.len() < 3 {
-        eprintln!("usage: squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]");
+        eprintln!("usage: squads-demo [--library] [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]");
         eprintln!("       squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>");
         eprintln!("       squads-demo vote-vectors <cases>");
         eprintln!("       squads-demo migrate-vectors <cases>");
@@ -666,7 +897,12 @@ fn main() {
 
     // ---- the device and its account ----
     println!("\n2. The device");
-    let (mut device, public_key) = Device::start(&args[2..]);
+    if library {
+        println!(
+            "   commands          sent by the Rust library (host/); device.py is only the person"
+        );
+    }
+    let (mut device, public_key) = Device::start(&args[2..], library);
     let member = VectorKey::new(Xmss::new(public_key));
     let device_member = member.address();
     println!("   XMSS public key   {}", hex(&public_key));
@@ -1121,7 +1357,14 @@ fn main() {
     println!(
         "   the device is told the account, until slot {valid_until}, at leaf {leaf}: not the key"
     );
-    let signed = device.migrate(&device_member, &nonce, &relayer, valid_until, leaf);
+    let signed = device.migrate(
+        &device_member,
+        &nonce,
+        &relayer,
+        valid_until,
+        leaf,
+        &prepared.messages[0],
+    );
     show(&signed);
     let screens = [
         ("Review", "Key migration".to_string()),

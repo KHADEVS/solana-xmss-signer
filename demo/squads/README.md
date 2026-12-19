@@ -228,6 +228,33 @@ The validator put 24 transactions in blocks; 13 of them failed there, each with 
   run, and the slots by a few. The compute units follow by a few units: 49,769 to 49,779 for
   the approval over six runs, 49,771 in Mollusk.
 
+### Through the Rust library
+
+`DEMO_HOST=library scripts/demo_squads.sh` runs the same steps with another host: every command
+to the app is sent by the Rust library of this repository ([host](../../host/README.md)), and
+`device.py` is only the person at the device, who reads the screens and presses the buttons.
+The run prints one more line and counts more checks:
+
+```
+   commands          sent by the Rust library (host/); device.py is only the person
+
+153 checks passed
+```
+
+Every other line of the run is the same: the digests, the transactions, the refusals. The
+validator run takes the same setting and ends on `155 checks passed`. What changes is who does
+the host's work:
+
+- For each vote the library is handed the vote and the message Vector's SDK wants signed for
+  the transaction it prepared (`sign_vote_for`), and for the migration the same
+  (`sign_migration_for`). It works out what the device would sign and asks the device only if
+  the two agree.
+- It searches the salt and hands back a signature it has verified under the device's key. The
+  run then has the C verifier and Blueshift's crate check it again.
+- The key is created through the library, as the person approves it on the device, and so is
+  the next one in section 10. The run checks each against the key Blueshift's crate builds from
+  the emulator's seed.
+
 ## What the run establishes
 
 - The mainnet Squads program takes a Vector account as a member and counts its vote. The member's
@@ -268,7 +295,8 @@ The validator put 24 transactions in blocks; 13 of them failed there, each with 
 Each signature is also checked off chain before it is sent, by this repository's C verifier and
 by Blueshift's `solana-xmss` crate. `scripts/demo_squads_catches.sh` plants a fault (every vote
 is put to the device for the transaction after the one named) and expects the run to stop at
-the screen.
+the screen. It does the same through the library, where the fault is in what the person expects
+to read: the first vote is cancelled on the device, and the run stops there.
 
 ## What it does not show
 
@@ -307,6 +335,7 @@ scripts/build_tools.sh             # xmsstool and refgen
 scripts/demo_squads.sh             # fetches the two programs on its first run, then the demonstration
 scripts/demo_squads_catches.sh     # the same with a fault planted: it must fail
 scripts/demo_squads_validator.sh   # the demonstration on a local validator
+DEMO_HOST=library scripts/demo_squads.sh   # the commands sent by the Rust library (host/)
 ```
 
 `RUST_LOG=debug scripts/demo_squads.sh` adds the programs' own logs. The Squads program is

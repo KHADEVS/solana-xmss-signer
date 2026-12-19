@@ -2,7 +2,7 @@
 """The device's side of the demonstration: the app in the Ledger emulator,
 driven one line at a time.
 
-    device.py <app.elf> <tools dir> <work dir> [--plant other]
+    device.py <app.elf> <tools dir> <work dir> [--plant other] [--person]
 
 It starts the emulator as a blank device, creates a Blueshift 0.3 key (the
 scheme of the vector-xmss verifier), sets its first leaf to 0, then answers
@@ -47,6 +47,30 @@ and sets its first leaf to 0.
 
 `--plant other` is a fault planted on purpose, to see the demonstration fail:
 every vote is put to the device for the transaction after the one named.
+
+With `--person` the script sends the app no command at all. It leaves the
+emulator's command port to the caller, which talks to the app through the
+Rust library (host/), and is only the person at the device: it reads the
+screens and presses the buttons.
+
+    person <command port>                 when the emulator is up: a blank device
+    approve <first words of a question>   ->  approved <screens>
+    read vote <vote> <leaf> sign|cancel   ->  read <screens>
+    read message <bytes> <leaf>           ->  read <screens>
+    read migrate <account> <nonce> <payer> <last slot> <tree> <leaf>
+                                          ->  read <screens>
+    blind [on|off]                        ->  blind on|off
+    seedkey <tree>                        ->  seedkey <public key>
+    check <public key> <message> <signature> <leaf>
+                                          ->  valid | invalid
+    quit
+
+`read` waits for the question, reads it to its last screen, and answers as
+told only if the screens say what the line says: otherwise it cancels and
+answers `mismatch <screens>`. `seedkey` is the key Blueshift's crate builds
+from the emulator's seed for a tree; `check` asks both verifiers. There,
+`--plant other` makes the person expect every vote for the transaction after
+the one on the line.
 """
 import json
 import os
@@ -107,11 +131,88 @@ def read_vote(words, planted):
     return t.Vote(member, nonce, multisig, index, bump, reject, valid_until)
 
 
+def read_question(emu, first, last):
+    """Waits for the question that starts with `first` and reads it up to
+    the screen that says `last`, which is left on screen: nothing is pressed
+    but the right button."""
+    emu.wait_text(first)
+    screens = [emu.screen()]
+    for _ in range(40):
+        if last in screens[-1]:
+            return screens
+        emu.press("right")
+        screens.append(emu.screen())
+    raise SystemExit(f"FAIL: no {last!r} on the device: {screens}")
+
+
+def person(emu, tools, planted):
+    """The person at the device, and nothing of the host: see above."""
+    # The caller's connection is the one the emulator answers from now on.
+    emu.sock.close()
+    emu.sock = None
+    say("person", t.APDU_PORT)
+    for line in sys.stdin:
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "quit":
+            break
+        if words[0] == "approve":
+            screens = emu.answer(" ".join(words[1:]))
+            say("approved", json.dumps(pages(screens), separators=(",", ":")))
+        elif words[0] == "blind":
+            turn = {"on": True, "off": False}[words[1]] if words[1:] else None
+            say("blind", "on" if emu.blind(turn=turn) else "off")
+        elif words[0] == "seedkey":
+            say("seedkey", t.seed_key(tools, SCHEME, ACCOUNT, int(words[1])))
+        elif words[0] == "check":
+            pk, message, sig = (bytes.fromhex(word) for word in words[1:4])
+            valid = f"valid at leaf {int(words[4])}"
+            both = (tools.verify(SCHEME, pk, message, sig) == valid
+                    and tools.ref_verify(SCHEME, pk, message, sig) == valid)
+            say("valid" if both else "invalid")
+        elif words[:2] == ["read", "vote"]:
+            vote, leaf, answer = read_vote(words[2:9], planted), int(words[9]), words[10]
+            screens = read_question(emu, "Review", "Sign vote")
+            good = t.vote_shown(screens, vote, leaf)
+            if not (good and answer == "sign"):
+                emu.press("right")
+                t.check("Cancel" in emu.screen(), f"no Cancel after Sign vote: {emu.screen()}")
+            emu.press("both")
+            say("read" if good else "mismatch", json.dumps(pages(screens), separators=(",", ":")))
+        elif words[:2] == ["read", "message"]:
+            message, leaf = words[2], int(words[3])
+            screens = read_question(emu, "Sign with", "Approve")
+            good = (t.shown(screens, "Message") == message
+                    and t.shown(screens, "Leaf") == f"{leaf} of {t.LEAVES}")
+            if not good:
+                emu.press("right")
+                t.check("Reject" in emu.screen(), f"no Reject after Approve: {emu.screen()}")
+            emu.press("both")
+            say("read" if good else "mismatch", json.dumps(pages(screens), separators=(",", ":")))
+        elif words[:2] == ["read", "migrate"]:
+            account, nonce, payer = (bytes.fromhex(word) for word in words[2:5])
+            migration = t.Migration(account, nonce, payer, int(words[5]))
+            screens = read_question(emu, "Review", "Sign migration")
+            good = t.migration_shown(screens, migration, int(words[6]), int(words[7]))
+            if not good:
+                emu.press("right")
+                t.check("Cancel" in emu.screen(), f"no Cancel after Sign migration: {emu.screen()}")
+            emu.press("both")
+            say("read" if good else "mismatch", json.dumps(pages(screens), separators=(",", ":")))
+        else:
+            raise SystemExit(f"unknown command: {line!r}")
+
+
 def main():
-    if len(sys.argv) not in (4, 6) or sys.argv[4:] not in ([], ["--plant", "other"]):
+    flags = sys.argv[4:]
+    as_person = "--person" in flags
+    if as_person:
+        flags.remove("--person")
+    if len(sys.argv) < 4 or flags not in ([], ["--plant", "other"]):
         raise SystemExit(__doc__)
     elf, tools_dir, work = sys.argv[1:4]
-    planted = bool(sys.argv[4:])
+    planted = bool(flags)
     _, n, plen, _, _, _ = t.SCHEMES[SCHEME]
     tools = t.Tools(tools_dir)
     here = os.path.dirname(os.path.abspath(__file__))
@@ -120,6 +221,8 @@ def main():
     t.check_migration_model(os.path.join(here, "..", "..", "test", "migrate_cases.txt"), quiet=True)
     emu = t.Emulator(elf, work, load_flash=False)
     try:
+        if as_person:
+            return person(emu, tools, planted)
         tree, next_key = TREE, None
 
         def create(tree):

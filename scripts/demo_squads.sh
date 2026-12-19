@@ -4,6 +4,9 @@
 #
 #   scripts/demo_squads.sh       after build_app.sh and build_tools.sh
 #
+# DEMO_HOST=library has the Rust library (host/) send the app its commands:
+# device.py is then only the person who reads the screens and answers.
+#
 # The first run fetches the Squads v4 program from a public mainnet node and
 # Blueshift's build of the XMSS verifier from GitHub. Both are checked
 # against the hashes pinned in demo/squads/src/main.rs.
@@ -42,7 +45,9 @@ mkdir -p "$work"
 # DEMO_PLANT=other plants a fault: see demo_squads_catches.sh.
 plant=()
 [ -n "${DEMO_PLANT:-}" ] && plant=(--plant "$DEMO_PLANT")
-"$CARGO_TARGET_DIR/release/squads-demo" "$mainnet" "$verifier" \
+library=()
+[ "${DEMO_HOST:-}" = library ] && library=(--library)
+"$CARGO_TARGET_DIR/release/squads-demo" "${library[@]}" "$mainnet" "$verifier" \
     python3 -I "$here/demo/squads/device.py" "$app" "$build" "$work" "${plant[@]}"
 status=$?
 if [ $status -ne 0 ]; then

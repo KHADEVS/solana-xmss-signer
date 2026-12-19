@@ -4,6 +4,9 @@
 #
 #   scripts/demo_squads_validator.sh     after a first scripts/demo_squads.sh
 #
+# DEMO_HOST=library has the Rust library (host/) send the app its commands,
+# as in demo_squads.sh.
+#
 # It needs solana-test-validator 4.3.0, the release Blueshift tests Vector
 # with, in $AGAVE_BIN (default: $XMSS_BUILD/agave-4.3.0/solana-release/bin).
 # The validator copies mainnet's feature set when it starts, so it needs the
@@ -92,7 +95,9 @@ PY
 work="$build/emu-demo"
 rm -rf "$work"
 mkdir -p "$work"
-"$demo" --validator http://127.0.0.1:8899 "$mainnet" "$verifier" \
+library=()
+[ "${DEMO_HOST:-}" = library ] && library=(--library)
+"$demo" "${library[@]}" --validator http://127.0.0.1:8899 "$mainnet" "$verifier" \
     python3 -I "$here/demo/squads/device.py" "$app" "$build" "$work"
 status=$?
 if [ $status -ne 0 ]; then

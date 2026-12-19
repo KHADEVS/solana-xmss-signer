@@ -24,6 +24,8 @@ ureq = { version = "2", default-features = false }
 vector-signer = "=0.2.0-rc.1"
 vector-testing = "=0.2.0-rc.1"
 vector-xmss = "=0.1.0-rc.1"
+# The host's side of the app, for the run with --library.
+xmss-signer-host = { path = "../../host" }
 
 [profile.release]
 opt-level = 2
