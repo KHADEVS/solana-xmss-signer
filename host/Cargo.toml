@@ -1,0 +1,21 @@
+[package]
+name = "xmss-signer-host"
+description = "The host's side of the XMSS Signer Ledger app: its commands, the salt search, and signatures checked before they are handed over"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# The scheme is the C core of this repository, the code the device runs:
+# build.rs compiles it. Nothing else is needed to talk to the app.
+[dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+serde_json = "1"
+sha2 = "0.10"

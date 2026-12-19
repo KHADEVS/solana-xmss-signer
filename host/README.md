@@ -1,0 +1,137 @@
+# xmss-signer-host
+
+The host's side of the XMSS Signer app, as a Rust library: the app's commands, the salt search,
+and a check of every signature under the device's own key before it is handed over.
+
+**Prototype, like the app: test keys only, never real funds. It is not on crates.io and its API
+is not settled.**
+
+## What it does
+
+The device keeps the secret and the leaf record. The host does the rest, and this crate is that
+rest:
+
+- **The commands.** A key and where it stands, a new key, its first leaf, the key of the next
+  tree, and the four things the app signs: a Squads vote, a migration to the device's next key,
+  a Vector digest, a plain message.
+- **The salt search.** It runs the C core of this repository (`../core`), the code the device
+  runs, compiled by `build.rs`. No secret is involved.
+- **A check before anything is handed over.** A signature that does not verify under the
+  device's public key, at the leaf the device named, is an error (`Error::BadSignature`), not a
+  result.
+- **What the device will show and sign.** `Vote::screens`, `Vote::reading`, and the same for a
+  `Migration`, say it before the device is asked: the lines a person should find on its screen,
+  and the digest and message Vector's SDK gives the transaction at a leaf.
+- **A refusal has a name.** Each status word of the app is a `Refusal`; an answer that did not
+  come in time is `Error::NoAnswer`, apart from a link that failed.
+
+The library writes nothing on the host. Which leaf signs next is the device's record alone.
+
+## A vote
+
+```rust
+use xmss_signer_host::{Device, Speculos, Vote};
+
+// The app in the emulator. On Linux, `Hidraw::open_first()` is a device on USB.
+let mut device = Device::open(Speculos::connect("127.0.0.1:9999")?)?;
+let key = device.key()?.expect("the device holds a key");
+
+let vote = Vote {
+    member,              // the Vector account that votes
+    nonce,               // its nonce, from the chain
+    multisig,
+    transaction: 7,      // the transaction voted on
+    bump: 255,           // of the proposal's address
+    reject: false,
+    valid_until: 400_000_150,
+};
+for (title, text) in vote.screens(key.next_leaf, key.scheme.leaves()) {
+    println!("{title}: {text}");          // what the person has to find on the device
+}
+let signature = device.sign_vote(&vote)?; // waits for the person's answer
+```
+
+`examples/session.rs` is a whole session written this way: a key, votes and a migration to read
+on the device, then messages signed blind, with the time each step takes. `examples/key.rs` only
+reads: who answers on the device, and where its key stands.
+
+## With Vector's SDK
+
+`vector-signer` prepares a transaction and says what each key has to sign for it. Hand those
+bytes to `sign_vote_for` or `sign_migration_for`: the library first works out what the device
+would sign for the vote, at the leaves it can sign at. If that is not what the SDK expects, the
+device is not asked and no leaf is spent (`Error::OtherTransaction`).
+
+```rust
+let leaf = device.key()?.expect("the device holds a key").next_leaf;
+let prepared = prepare(
+    &[account.at(nonce, Leaf(leaf))],
+    &payer,
+    &[squads_vote_instruction],
+    &Options { valid_until: Some(vote.valid_until), ..Options::default() },
+)?;
+let signature = device.sign_vote_for(&vote, &prepared.messages[0])?;
+let instructions = prepared.finish(&[signature.bytes])?;
+```
+
+`demo/squads` casts its votes this way when run with `DEMO_HOST=library`: the mainnet Squads
+program, in a test runtime, counts a vote whose every command to the app came from this crate.
+
+## A leaf signs once
+
+Each signature spends a leaf of the key for good, whether or not the transaction lands, and a
+key has 256. Two things follow for a caller:
+
+- **Ask again after a lost answer.** The last request the device answered gets the same leaf and
+  the same signature when it is asked again. Any other request takes the next leaf.
+- **Prepare the transaction for the leaf the device will use.** A transaction names its leaf:
+  the key's `next_leaf` when it is prepared. If the device would sign at another one by the
+  time it is asked, `sign_vote_for` does not ask it (`Error::OtherTransaction`). One case gets
+  past that check: a transaction prepared for the leaf below the next one, while that leaf is
+  held by another request. The device then signs at the next leaf, which is spent, and the
+  signature is of no use to the transaction (`Error::OtherLeaf`).
+
+## The link to the device
+
+`Transport` is one method: a command goes out, its answer comes back or the wait runs out. Two
+links are here.
+
+- `Speculos`: the emulator's APDU port, over TCP.
+- `Hidraw` (Linux): a Ledger on USB through the kernel's hidraw node, with Ledger's framing of
+  commands into 64-byte reports. **On a device it has only read.** On a Nano S Plus
+  `examples/key.rs` found the device, and read the app's name, its version and its key: 20 runs
+  of 3 commands, the same answers each time, the key being the one the session of 2026-12-19
+  had created there. No question was put on the device's screen through this transport, and
+  no signature was made through it. Its framing is also tested on bytes, both ways.
+
+There is no USB transport for Windows or macOS. The trait is there so that another link can be
+put behind it, and `hid::reports` and `hid::Answer` are Ledger's framing of a command and of
+its answer in 64-byte reports: what such a link needs, with a library like `hidapi` to carry
+the reports. The rest of the crate builds on Windows (MSVC), where its tests pass as on Linux.
+macOS was not tried.
+
+## What is checked
+
+| Script | What it shows |
+|---|---|
+| `scripts/test_host.sh` | Without a device (`cargo test`): what the library makes of a vote and of a migration against the answers of Vector's SDK (64 and 48 cases: proposal address, key hash, digest, message, screens); the signatures the two projects published, verified or refused as their files say, and the search finding their salts; a signature from start to end against a device that is a script, command for command and byte for byte, with the answers a device should never give (a signature that does not verify, a short part, another length) and each refusal. |
+| `scripts/test_host_catches.sh` | Those tests fail on each of 23 faults planted in the library. With `--emulator`, 4 more that only the app can show. |
+| `scripts/test_host_emulator.sh` | Against the app in Speculos, with a script as the person: the session of `examples/session.rs`, where two votes and a migration are signed only if the screens are the ones the library said, and every signature is verified by the library and by Blueshift's crate; the same session stopped by a vote that is not the one expected; and `examples/checks.rs`, 90 checks of the edges: refusals, a request asked twice, a transaction that is not the one expected, a cancelled vote, the key's last leaf, a spent key, and a key of each of the other two schemes. |
+
+## Not done
+
+- A signature on a device through this library. Its signatures were made by the app in the
+  emulator; on a device it has read the key and nothing more.
+- A USB link on Windows or macOS, and any build on macOS.
+- A key restored on another device: `set_first_leaf` takes the leaf to start from, and only the
+  key's owner knows it. Nothing here helps them find it.
+- Publication on crates.io, which needs the C core packaged with the crate.
+
+## Build
+
+```
+cargo test          # needs a C compiler; the core is compiled from ../core
+cargo doc --open
+```
+
+MIT, like the rest of the repository.

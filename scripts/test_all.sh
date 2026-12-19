@@ -22,9 +22,13 @@ run test_state_catches.sh
 run build_tools.sh
 run test_tools.sh
 run test_reference.sh
+run test_host.sh
+run test_host_catches.sh
 [ "${1:-}" = "--no-device" ] && { echo "desktop tests passed"; exit 0; }
 run build_app.sh
 run test_emulator.sh
 run test_emulator_catches.sh
 run device_rehearsal.sh
+run test_host_emulator.sh
+run test_host_catches.sh --emulator
 echo "all tests passed"

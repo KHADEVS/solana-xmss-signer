@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The device session, rehearsed on the emulator.
 
-    device_rehearsal.py <app.elf> <tools dir> <work dir> [--plant other] [session arguments ...]
+    device_rehearsal.py <app.elf> <tools dir> <work dir> [--host <program>]
+                        [--plant other] [session arguments ...]
 
 It starts the app in Speculos as a blank device and runs device_session.py
 against it the way that script runs against a real device: through
@@ -12,12 +13,17 @@ at the device. It reads the screens and presses the buttons:
   - a vote, a migration: signed only if the screens are, line for line, the
     ones the session printed, and cancelled otherwise;
   - 32 bytes to sign blind: approved only if the screen shows the bytes the
-    session printed;
+    session printed, under the title it printed them for ("signature": a
+    message, "digest": a Vector digest);
   - when the session says blind signing is off, it is turned on in the app's
     menu, and the session is told to go on.
 
 What a rehearsal is for: the session's own code, before it takes a person's
 time at a real device. It measures nothing: the emulator is not the chip.
+
+`--host <program>` puts another host in the session's place: a program that
+takes `--speculos <host:port> --tools <dir>` and prints the same lines. The
+Rust library's examples (host/examples) are run this way.
 
 `--plant other` is a fault planted on purpose: the person expects every vote
 for the transaction after the one the session printed. The vote is then
@@ -95,6 +101,9 @@ def main():
         raise SystemExit(__doc__)
     elf, tools_dir, work = args[:3]
     rest = args[3:]
+    host = None
+    if rest[:1] == ["--host"] and len(rest) > 1:
+        host, rest = rest[1], rest[2:]
     planted = rest[:2] == ["--plant", "other"]
     if planted:
         rest = rest[2:]
@@ -107,9 +116,12 @@ def main():
     # The session's connection is the one the emulator answers from now on.
     emu.sock.close()
     emu.sock = None
+    if host:
+        command = [host, "--speculos", f"127.0.0.1:{t.APDU_PORT}", "--tools", tools_dir, *rest]
+    else:
+        command = [sys.executable, "-I", os.path.join(here, "device_session.py"), tools_dir, *rest]
     session = subprocess.Popen(
-        [sys.executable, "-I", os.path.join(here, "device_session.py"), tools_dir, *rest],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         env={**os.environ, "LEDGER_PROXY_ADDRESS": "127.0.0.1", "LEDGER_PROXY_PORT": str(t.APDU_PORT)},
     )
     said = queue.Queue()
@@ -121,13 +133,13 @@ def main():
 
     threading.Thread(target=listen, daemon=True).start()
 
-    vote, collecting, message = [], False, None
+    vote, collecting, message, title = [], False, None, None
     votes = moves = messages = turned_on = cancelled = 0
     over = False
 
     def hear():
         """Takes in what the session has printed so far."""
-        nonlocal vote, collecting, message, turned_on, over
+        nonlocal vote, collecting, message, title, turned_on, over
         while True:
             try:
                 line = said.get_nowait()
@@ -143,9 +155,10 @@ def main():
                 vote.append(line.strip())
             elif collecting:
                 collecting = False
-            found = re.match(r"signature \d+ of \d+: approve ([0-9a-f]{64}) on the device", line)
+            found = re.match(r"(signature|digest) \d+ of \d+: approve ([0-9a-f]{64}) on the device", line)
             if found:
-                message = found.group(1)
+                title = {"signature": "Message", "digest": "Vector digest"}[found.group(1)]
+                message = found.group(2)
             if "Then press Enter here" in line:
                 t.check(not emu.blind(), "the session asks for blind signing, and the menu says it is on")
                 t.check(emu.blind(turn=True), "blind signing did not turn on")
@@ -193,9 +206,9 @@ def main():
                 vote = []
             elif first == ["Sign with"]:
                 screens = pages(read_question(emu, "Approve"))
-                shown = dict(map(tuple, screens)).get("Message")
+                shown = dict(map(tuple, screens)).get(title)
                 t.check(shown is not None and shown == message,
-                        f"the device does not show the bytes the session printed: {screens}")
+                        f"the device does not show the bytes the session printed as a {title}: {screens}")
                 answer(emu)
                 messages += 1
                 print("person    | the screen shows the bytes the session printed: approved", flush=True)
