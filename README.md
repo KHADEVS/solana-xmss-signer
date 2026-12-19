@@ -3,7 +3,8 @@
 A hardware signer for Solana's stateful post-quantum keys. A Ledger app holds the XMSS secret
 and the leaf counter; a small host tool does the one step a secure element is too slow for.
 
-**Prototype. It has only run in the Ledger emulator so far. Test keys only, never real funds.**
+**Prototype. It runs in the Ledger emulator, and has had one session on a Nano S Plus
+([below](#on-a-nano-s-plus)). Test keys only, never real funds.**
 
 ## Why
 
@@ -301,4 +302,9 @@ plain messages, with the time each step takes. They were run on one on 2026-12-1
 Plus" above). The session is also rehearsed on the emulator (`scripts/device_rehearsal.sh`),
 which needs `ledgerblue` next to Speculos.
 
-The Keccak permutation in `app/src/xkcp/` is from the eXtended Keccak Code Package (CC0).
+## License
+
+MIT, see `LICENSE`. Two parts come from elsewhere and keep their own terms: the Keccak
+permutation in `app/src/xkcp/` is from the eXtended Keccak Code Package (CC0), and the test
+vectors in `test/vectors/` are unmodified copies from `blueshift-gg/solana-xmss` (MIT,
+`LICENSE-solana-xmss` there).
