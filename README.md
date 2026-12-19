@@ -217,7 +217,9 @@ for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draf
 
 On 2026-12-19 the session (`scripts/device_session.py`) ran on a Nano S Plus, firmware 1.7.0,
 with the app built from this tree and installed with `scripts/device_install.sh`. A person
-answered each question on the device. `test/device_2026-12-19.txt` is what the session printed.
+answered each question on the device; whether each line of a vote or of the migration was
+compared with the one the session printed was not recorded. `test/device_2026-12-19.txt` is
+what the session printed.
 
 | Step | On the device |
 |---|---|
@@ -234,9 +236,10 @@ with "Blind signing" on Disabled; a plain message was refused then (0x6A93).
 the device, the answer never reached the host, and from then on no answer came for any command.
 The first time the device still took commands (a request sent again was shown on its screen)
 and answered control requests; about fourteen minutes later it left USB and was back within
-half a minute, without being unplugged, the app still open and answering. The second time it
-stopped answering control requests too, until it was unplugged. No leaf was lost: a leaf is
-reserved in flash before the answer leaves, and the same message asked again got the same one.
+half a minute, without being unplugged, and the app answered again. Whether the device had
+restarted in between was not noted. The second time it stopped answering control requests
+too, until it was unplugged. No leaf was lost: a leaf is reserved in flash before the answer
+leaves, and the same message asked again got the same one.
 
 After the device was plugged back in we could not make it happen again. The request that had
 been lost was answered. The session signed four messages, three through hidapi's hidraw backend

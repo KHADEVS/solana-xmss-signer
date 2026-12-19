@@ -6,7 +6,8 @@ usbipd-win 5.3.0; ledgerblue 0.1.58, hidapi 0.15.0. The session was run in parts
 with the flags shown. What follows each heading is what the session printed, unchanged;
 our notes are in square brackets. For the hidraw part, hidapi's `hidraw` module was put
 in place of `hid` before ledgerblue loaded. A person answered every question on the
-device.
+device; whether the lines of the votes and of the migration were compared with the ones
+printed here was not recorded.
 
 == 13:16  device_session.py <tools> --votes 0 --migrations 0 --signatures 0   (hidapi's libusb backend)
 app version 0.0.1
@@ -70,7 +71,7 @@ signature 1 of 3: approve d2b3abbe92b0adfdb54e260d9749e5a8274d31eec420c37d6c96f3
    Then press Enter here.
 START answered 0x6f00
 [session ended with status 1]
-[The person turned blind signing on, Enter was given at 13:21, the question was approved on the device, and no answer reached the host. The device then answered no command; at 13:35:56 it left USB and was back 22 seconds later, the app still open.]
+[The person turned blind signing on, Enter was given at 13:21, the question was approved on the device, and no answer reached the host. The device then answered no command; at 13:35:56 it left USB and was back 22 seconds later, not unplugged, the app answering again.]
 
 == 13:36  device_session.py <tools> --votes 0 --migrations 0 --signatures 3   (hidapi's libusb backend)
 app version 0.0.1
