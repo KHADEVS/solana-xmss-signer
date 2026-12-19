@@ -8,13 +8,17 @@ It starts the emulator as a blank device, creates a Blueshift 0.3 key (the
 scheme of the vector-xmss verifier), sets its first leaf to 0, then answers
 the commands it reads on stdin, one line each on stdout:
 
-    ready <public key>                    once, when the key exists
+    ready <public key>                    when the key exists, and after `become`
     vote <vote> <leaf>      ->  signed <leaf> <signature> <message> <screens>
     cancel <vote>           ->  refused <next leaf>
     message <bytes> <leaf>  ->  signed <leaf> <signature> <message> <screens>
                                 or, blind signing being off:  blind off
     blind [on|off]          ->  blind on|off
     next                    ->  next <next leaf>
+    nextkey                 ->  nextkey <public key of the device's next tree>
+    migrate <account> <nonce> <payer> <last slot> <leaf>
+                            ->  signed <leaf> <signature> <message> <screens>
+    become                  ->  ready <public key>
     quit
 
     <vote> is: <member> <nonce> <multisig> <transaction> <bump>
@@ -33,6 +37,13 @@ menu. `blind` reads that setting in the menu, and turns it first if told to.
 
 Each signature is checked twice before it is handed over: by the C verifier
 of this repository, and by Blueshift's solana-xmss crate.
+
+`nextkey` has the device work out the public key of the tree after its
+key's, of the same seed. `migrate` is the app's reading of Vector's Migrate
+to that key: the device is told which account moves, and not to which key.
+The script signs only if the screen says that account and that tree.
+`become` creates that next key in the device's slot, as any key is created,
+and sets its first leaf to 0.
 
 `--plant other` is a fault planted on purpose, to see the demonstration fail:
 every vote is put to the device for the transaction after the one named.
@@ -68,9 +79,9 @@ def pages(screens):
     return out
 
 
-def create_key(emu):
+def create_key(emu, tree):
     scheme_id, n, plen, _, _, _ = t.SCHEMES[SCHEME]
-    emu.send(t.INS_CREATE, bytes([scheme_id]) + t.be32(ACCOUNT) + t.be32(TREE))
+    emu.send(t.INS_CREATE, bytes([scheme_id]) + t.be32(ACCOUNT) + t.be32(tree))
     emu.answer("Create")
     param, sw = emu.recv()
     t.check(sw == "OK" and len(param) == plen, f"CREATE answered {sw}")
@@ -106,14 +117,20 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     # What this script holds a vote to be is what Vector's SDK makes of one.
     t.check_vote_model(os.path.join(here, "..", "..", "test", "vote_cases.txt"), quiet=True)
+    t.check_migration_model(os.path.join(here, "..", "..", "test", "migrate_cases.txt"), quiet=True)
     emu = t.Emulator(elf, work, load_flash=False)
     try:
-        pk = create_key(emu)
-        # The key is the one the device seed gives, as Blueshift's crate builds it.
-        secret = t.device_secret(t.SCHEMES[SCHEME][0], ACCOUNT, TREE)
-        _, want = tools.run("refgen", "pk", SCHEME, secret.hex())
-        t.check(pk.hex() == want, "the public key is not the one of the device seed")
-        say("ready", pk.hex())
+        tree, next_key = TREE, None
+
+        def create(tree):
+            pk = create_key(emu, tree)
+            # The key is the one the device seed gives, as Blueshift's crate builds it.
+            t.check(pk.hex() == t.seed_key(tools, SCHEME, ACCOUNT, tree),
+                    "the public key is not the one of the device seed")
+            say("ready", pk.hex())
+            return pk
+
+        pk = create(tree)
 
         def hand_over(leaf, sig, signed, seen):
             valid = f"valid at leaf {leaf}"
@@ -143,6 +160,24 @@ def main():
                 _, sw = emu.recv()
                 t.check(sw == "DENY", f"a cancelled vote answered {sw}")
                 say("refused", t.key_status(emu, n, plen)["next"])
+            elif words[0] == "nextkey":
+                next_key = t.next_key(emu, SCHEME)
+                t.check(next_key.hex() == t.seed_key(tools, SCHEME, ACCOUNT, tree + 1),
+                        "the next key is not the one of the device seed")
+                say("nextkey", next_key.hex())
+            elif words[0] == "migrate":
+                account, nonce, payer = (bytes.fromhex(word) for word in words[1:4])
+                migration = t.Migration(account, nonce, payer, int(words[4]))
+                seen = []
+                got, _, _, sig, signed = t.sign_migration(
+                    emu, tools, SCHEME, pk, migration, next_key, tree + 1, int(words[5]), seen=seen
+                )
+                hand_over(got, sig, signed, seen)
+            elif words[0] == "become":
+                tree += 1
+                pk = create(tree)
+                t.check(pk == next_key, "the key created is not the one the device worked out")
+                next_key = None
             elif words[0] == "blind":
                 turn = {"on": True, "off": False}[words[1]] if words[1:] else None
                 say("blind", "on" if emu.blind(turn=turn) else "off")

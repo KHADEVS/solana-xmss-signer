@@ -23,6 +23,11 @@
 //! The run holds its screens and its signature against the transaction
 //! Vector's SDK prepares.
 //!
+//! At the end the account moves to another key, as an account whose key runs
+//! out of leaves has to. The device works out the key of its next tree and
+//! is told which account moves, not to which key: the only migration it
+//! signs is the one to its own. Then it creates that key and votes with it.
+//!
 //! Without `--validator` the programs run in Mollusk, the test runtime
 //! Vector's own tests use. It executes the real program code, with
 //! cross-program calls and the instructions sysvar of a whole transaction.
@@ -223,6 +228,42 @@ impl Device {
             "blind off" => false,
             other => panic!("the device answered {other:?}"),
         }
+    }
+
+    /// The public key of the tree after the device's key, which the device
+    /// works out from its own seed.
+    fn next_key(&mut self) -> [u8; PUBLIC_KEY_LEN] {
+        let answer = self.ask("nextkey");
+        let key = answer.strip_prefix("nextkey ").expect("nextkey");
+        unhex(key).try_into().expect("a public key of 41 bytes")
+    }
+
+    /// The user reads on the device that `account` moves to the device's
+    /// next key, and signs it. The device is told which account, its nonce,
+    /// who pays and the last slot: not the key.
+    fn migrate(
+        &mut self,
+        account: &Address,
+        nonce: &[u8; 32],
+        payer: &Address,
+        valid_until: u64,
+        leaf: u32,
+    ) -> Signed {
+        let request = format!(
+            "migrate {} {} {} {valid_until} {leaf}",
+            hex(account.as_ref()),
+            hex(nonce),
+            hex(payer.as_ref()),
+        );
+        self.signed(&request, leaf)
+    }
+
+    /// The device creates its next key in its slot, and starts it at leaf 0.
+    /// Returns that key.
+    fn become_next(&mut self) -> [u8; PUBLIC_KEY_LEN] {
+        let answer = self.ask("become");
+        let key = answer.strip_prefix("ready ").expect("ready");
+        unhex(key).try_into().expect("a public key of 41 bytes")
     }
 
     fn stop(mut self) {
@@ -1037,6 +1078,174 @@ fn main() {
     );
     println!("   the same signature, in the transaction that approves #2: refused (the verifier: {BAD_SIGNATURE})");
     println!("   #2 is as it was: Bob's approval, the device's rejection");
+
+    // ---- the account outlives its key ----
+    println!("\n10. The account moves to the device's next key");
+    chain.pass(10);
+    let next_key = device.next_key();
+    check(
+        next_key != public_key,
+        "the device's next key is the key it has",
+    );
+    println!("   the device works out the key of its next tree, from its own seed:");
+    println!("   {}", hex(&next_key));
+    let (nonce, lowest) = chain.vector(&device_member);
+    let leaf = device.next_leaf();
+    check(
+        leaf == 5 && leaf >= lowest,
+        "the migration does not take leaf 5",
+    );
+    let valid_until = chain.slot() + VALID_FOR;
+    // What Vector's SDK prepares to move the account to `key`: the Migrate,
+    // which the account signs, and after it the Initialize that brings the
+    // key, in one transaction.
+    let migration = |key: [u8; PUBLIC_KEY_LEN]| {
+        let instructions = member.migrate(&relayer, &Xmss::new(key));
+        let [migrate, initialize] = &instructions[..] else {
+            panic!("an XMSS key takes one Initialize");
+        };
+        let options = Options {
+            after: std::slice::from_ref(initialize),
+            valid_until: Some(valid_until),
+            ..Options::default()
+        };
+        prepare(
+            &[member.at(nonce, Leaf(leaf))],
+            &relayer,
+            std::slice::from_ref(migrate),
+            &options,
+        )
+        .expect("a migration Vector's SDK accepts")
+    };
+    let prepared = migration(next_key);
+    println!(
+        "   the device is told the account, until slot {valid_until}, at leaf {leaf}: not the key"
+    );
+    let signed = device.migrate(&device_member, &nonce, &relayer, valid_until, leaf);
+    show(&signed);
+    let screens = [
+        ("Review", "Key migration".to_string()),
+        ("Account", device_member.to_string()),
+        ("New key", "This device, tree 1".to_string()),
+        ("Valid until", format!("slot {valid_until}")),
+        ("Leaf", format!("{leaf} of 256")),
+        ("Sign migration", String::new()),
+    ]
+    .map(|(title, text)| (title.to_string(), text))
+    .to_vec();
+    check(
+        unspaced(&signed.screens) == unspaced(&screens),
+        "the screen did not show this migration, and nothing else",
+    );
+    check(
+        signed.message == prepared.messages[0],
+        "the device did not sign the digest Vector's SDK gives the migration to its next key",
+    );
+    println!(
+        "   it signed the digest of the transaction Vector's SDK prepared for that key: {}",
+        hex(&prepared.digest)
+    );
+
+    // Whoever relays cannot put a key of its own in the device's place.
+    let mut theirs = [0; PUBLIC_KEY_LEN];
+    theirs[..32].copy_from_slice(&Sha256::digest(b"a key the relayer would rather name"));
+    let hijack = migration(theirs)
+        .finish(std::slice::from_ref(&signed.signature))
+        .expect("the SDK takes a signature of the right length and leaf");
+    check(
+        chain.send(&relayer, &hijack) == refused_with(0, BAD_SIGNATURE),
+        "the device's signature moves the account to another key",
+    );
+    check(
+        chain.vector(&device_member) == (nonce, lowest)
+            && chain.vector_key(&device_member) == public_key,
+        "a refused migration changed the account",
+    );
+    println!("   refused: the same signature, in a migration to another key (the verifier: {BAD_SIGNATURE})");
+
+    let transaction = prepared
+        .finish(&[signed.signature])
+        .expect("the SDK takes the device's signature");
+    let units = chain
+        .send(&relayer, &transaction)
+        .expect("the migration lands");
+    let (new_nonce, new_lowest) = chain.vector(&device_member);
+    check(
+        chain.vector_key(&device_member) == next_key && new_lowest == 0,
+        "the account does not hold the device's next key, at its leaf 0",
+    );
+    check(
+        new_nonce != [0; 32] && new_nonce != nonce,
+        "the account kept the nonce of the key it left",
+    );
+    check(
+        chain.owner(&device_member) == vector_signer::ID,
+        "the Vector program does not own the account any more",
+    );
+    println!("   landed ({units} compute units): the account, at the same address, holds the new key, lowest leaf 0");
+    if chain.on_validator() {
+        println!(
+            "   sent as a V1 transaction of {} bytes, the relayer's signature in it",
+            chain.sent_bytes
+        );
+    }
+
+    // The key the account left signs nothing for it.
+    let stale = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, true);
+    let stale = sign_vote(&mut device, stale);
+    check(
+        chain.send(&relayer, &stale) == refused_with(0, BAD_SIGNATURE),
+        "the key the account left still votes for it",
+    );
+    println!("   refused: that approval of #2, signed with the key the account left (the verifier: {BAD_SIGNATURE})");
+
+    // The device takes the new key, and votes with it.
+    check(
+        device.become_next() == next_key,
+        "the device created another key than the one the account holds",
+    );
+    let member = VectorKey::from_address(device_member, Xmss::new(next_key));
+    check(
+        device.next_leaf() == 0,
+        "the new key does not start at leaf 0",
+    );
+    println!(
+        "   the device creates that key in its slot: the same seed gives it again, first leaf 0"
+    );
+    let third = squads::proposal(&multisig, 3);
+    chain
+        .send(
+            &alice,
+            &[
+                squads::create_vault_transaction(
+                    &multisig,
+                    3,
+                    &alice,
+                    &squads::transfer_message(&vault, &receiver, SOL),
+                ),
+                squads::create_proposal(&multisig, 3, &alice),
+                squads::vote("proposal_approve", &multisig, &alice, &third),
+            ],
+        )
+        .expect("Alice proposes and approves");
+    println!("   #3  1 SOL to {receiver}  approved by Alice, 1 of 2");
+    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 3, true);
+    check(
+        vote.leaf == 0,
+        "the new key's first vote does not take its leaf 0",
+    );
+    let transaction = sign_vote(&mut device, vote);
+    let units = chain
+        .send(&relayer, &transaction)
+        .expect("the new key's approval lands");
+    let state = squads::Proposal::read(chain.data(&third));
+    let mut both = vec![alice, device_member];
+    both.sort();
+    check(
+        state.status == "Approved" && state.approved == both,
+        "proposal 3 is not approved by Alice and the device",
+    );
+    println!("   landed ({units} compute units): #3 is Approved, 2 of 2, the device's vote cast with its new key");
     check(chain.lamports(&thief) == 0, "the thief received something");
     check(
         chain.lamports(&vault) == 9 * SOL,

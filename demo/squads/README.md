@@ -5,7 +5,8 @@ an XMSS key held by the Ledger app of this repository. The member votes through 
 [Vector](https://github.com/blueshift-gg/vector): the device shows the vote and signs the digest
 of its transaction, a verifier program checks the signature on chain, and Vector signs the vote
 for the member's account. The Squads program is the one on mainnet, unchanged: it only sees a
-member that signed.
+member that signed. At the end the account moves to the device's next key, which the device
+names itself, and goes on voting.
 
 **Local only: a test runtime or a validator on this machine, and the Ledger emulator. Nothing is
 sent to a public cluster. See "What it does not show" before drawing anything from it.**
@@ -17,7 +18,7 @@ sent to a public cluster. See "What it does not show" before drawing anything fr
 | Squads v4 | The program at `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`, read from a public mainnet node by `fetch_mainnet.py`, with its config account and treasury. It has no upgrade authority and was last deployed in slot 302,582,236, so its bytes are final. Their SHA-256 is pinned in `src/main.rs`. Without the loader's zero padding the hash is `d4866083…cbf2fac`, the on-chain hash [OtterSec's registry](https://verify.osec.io/status/SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf) gives for the program. |
 | Vector | 0.2.0-rc.1: the build inside the `vector-testing` crate. |
 | XMSS verifier | `vector-xmss` 0.1.0-rc.1: Blueshift's own build, `tests/verifiers/xmss.so` of their repository at `43158f4`, hash pinned. |
-| The key | The app of this repository in Speculos (Nano S Plus), scheme "Blueshift 0.3". `device.py` plays the user: it reads the screen, signs only if it says the vote it was asked to cast, and presses the buttons. |
+| The key | The app of this repository in Speculos (Nano S Plus), scheme "Blueshift 0.3". `device.py` plays the user: it reads the screen, signs only if it says the vote it was asked to cast or the account it was asked to move, and presses the buttons. |
 | The other keys | Alice, Bob, the relayer and the payer are Ed25519 test keys derived from fixed strings in `src/chain.rs`. They are in the open and good for nothing else. |
 | The runtime | One of two, with the same programs, accounts and steps. [Mollusk](https://github.com/anza-xyz/mollusk) 0.16.0, which Vector's tests use, runs the programs' real code inside the demonstration's process. Or a `solana-test-validator` of Agave 4.3.0, the release Vector's workspace names, started with mainnet's feature set as Vector's own end-to-end tests start theirs: every transaction is then a signed V1 transaction sent to it over RPC. |
 
@@ -129,12 +130,49 @@ In Mollusk (`scripts/demo_squads.sh`):
    the same signature, in the transaction that approves #2: refused (the verifier: MissingRequiredSignature)
    #2 is as it was: Bob's approval, the device's rejection
 
-95 checks passed
+10. The account moves to the device's next key
+   the device works out the key of its next tree, from its own seed:
+   2c3aa452123dc04cf2788321b1b7e6fe6754e90ca1aac1523c320c962b69ff7d79af66ca88bb34688a
+   the device is told the account, until slot 483167576, at leaf 5: not the key
+      on the device    Review: Key migration
+      on the device    Account: 6xHBay7yMNrdTEt6FE5PwNAaDVuiZoLozikUErdjqNrA
+      on the device    New key: This device, tree 1
+      on the device    Valid until: slot 483167576
+      on the device    Leaf: 5 of 256
+      on the device    Sign migration
+   it signed the digest of the transaction Vector's SDK prepared for that key: 59d49204b979aeba217e2ab12fe0a7a1c39b186043b225aeecad260d649905df
+   refused: the same signature, in a migration to another key (the verifier: MissingRequiredSignature)
+   landed (42778 compute units): the account, at the same address, holds the new key, lowest leaf 0
+   the device is told the vote: approve #2, until slot 483167576, at leaf 6
+      on the device    Review: Squads vote
+      on the device    Vote: Approve
+      on the device    Multisig: Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed
+      on the device    Transaction: #2
+      on the device    Valid until: slot 483167576
+      on the device    Leaf: 6 of 256
+      on the device    Sign vote
+   it signed the digest of the transaction Vector's SDK prepared: eb7b51f6d8cc1d50402d2c6593147e2edc79033aee62e496c9f7d14fd5e3d98d
+   refused: that approval of #2, signed with the key the account left (the verifier: MissingRequiredSignature)
+   the device creates that key in its slot: the same seed gives it again, first leaf 0
+   #3  1 SOL to 8FzQYpt1d4iKZqqkVZZJj3VoRSH7eVu5m45kdd9YStFJ  approved by Alice, 1 of 2
+   the device is told the vote: approve #3, until slot 483167576, at leaf 0
+      on the device    Review: Squads vote
+      on the device    Vote: Approve
+      on the device    Multisig: Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed
+      on the device    Transaction: #3
+      on the device    Valid until: slot 483167576
+      on the device    Leaf: 0 of 256
+      on the device    Sign vote
+   it signed the digest of the transaction Vector's SDK prepared: 097b2ae5d28ad2d3530833709632181bca5153f66156343e2e062f0abc784839
+   landed (49773 compute units): #3 is Approved, 2 of 2, the device's vote cast with its new key
+
+125 checks passed
 ```
 
 The device is not given the digests printed above. It is told what each vote is, in 114 bytes,
 builds the vote's transaction and hashes it itself. The run then holds its signature against
 the digest Vector's SDK gives the transaction it prepared, and its screens against the vote.
+The migration of section 10 goes the same way, in 104 bytes that do not hold the new key.
 
 The slot is the one the mainnet node answered at when the program was fetched, and the digests
 follow from it. For one fetch the run is the same every time: the emulator's seed is a fixed test
@@ -151,19 +189,24 @@ The validator runs mainnet's feature set: 258 of the 287 features this release k
    Runtime         a local validator, version 4.3.0, at http://127.0.0.1:8899
 
    refused: the vote in the member's name, zeros where its signature would be (the validator, before any program: SignatureFailure)
-   the device is told the vote: approve #1, until slot 183, at leaf 0
-      on the device    Valid until: slot 183
+   the device is told the vote: approve #1, until slot 184, at leaf 0
+      on the device    Valid until: slot 184
 
-   landed (49773 compute units): #1 is Approved, 2 of 2
+   landed (49779 compute units): #1 is Approved, 2 of 2
    sent as a V1 transaction of 1497 bytes, the relayer's signature in it
    the relayer paid 5000 lamports for it, the member's account nothing
 
-   signed at leaf 1 but sent after slot 195: refused (Vector: Expired)
-   signed again at leaf 2: landed (49460 compute units), #2 holds one rejection
+   signed at leaf 1 but sent after slot 196: refused (Vector: Expired)
+   signed again at leaf 2: landed (49462 compute units), #2 holds one rejection
 
-The validator put 19 transactions in blocks; 11 of them failed there, each with the error named above
+   the device is told the account, until slot 385, at leaf 5: not the key
+   landed (42776 compute units): the account, at the same address, holds the new key, lowest leaf 0
+   sent as a V1 transaction of 1514 bytes, the relayer's signature in it
+   landed (49775 compute units): #3 is Approved, 2 of 2, the device's vote cast with its new key
 
-97 checks passed
+The validator put 24 transactions in blocks; 13 of them failed there, each with the error named above
+
+127 checks passed
 ```
 
 - **The feature set.** The script lists the features of the local validator and of mainnet with
@@ -175,15 +218,15 @@ The validator put 19 transactions in blocks; 11 of them failed there, each with 
   `simulateTransaction` before any program runs, and the run does not send that one.
 - **Refusals in blocks.** A transaction that a program refuses is sent all the same. It lands
   in a block as a failed transaction, with the error the validator's simulation gave, and its
-  sender pays the fee. Eleven of the nineteen transactions of the run are such failures.
+  sender pays the fee. Thirteen of the twenty-four transactions of the run are such failures.
 - **1,497 bytes, not 1,509.** 1,509 is what Vector's SDK counts before it lets a key sign: a V1
   transaction with its four limits set. The transaction sent sets two, the compute unit limit
   (1,400,000) and the loaded accounts data size limit (64 MiB), the defaults of Vector's
   TypeScript SDK, and is 12 bytes shorter.
 - **From run to run.** The local chain is a new one each time and starts at slot 0. Vector
   makes an account's first nonce from the latest slot hash, so the digests differ in every
-  run, and the slots by a few. The compute units follow by a few units: 49,769 to 49,775 for
-  the approval over five runs, 49,771 in Mollusk.
+  run, and the slots by a few. The compute units follow by a few units: 49,769 to 49,779 for
+  the approval over six runs, 49,771 in Mollusk.
 
 ## What the run establishes
 
@@ -204,6 +247,14 @@ The validator put 19 transactions in blocks; 11 of them failed there, each with 
 - The leaf counters hold together. A vote cancelled on the device spends nothing. A signature that
   expires has spent its leaf on the device and not on chain; the next one takes the next leaf,
   and the chain then moves past both.
+- The account can leave its key for the device's next one, and the device reads that too. In
+  section 10 the host names the account and no key. The device signs the `Migrate` to the key
+  of its own next tree and the `Initialize` that brings it, in one transaction, as the digest
+  Vector's SDK gives that transaction. The same signature in a migration to any other key is
+  refused. Once it has landed, the account holds the new key at the same address, a vote signed
+  with the key it left is refused, and the device, having created the new key in its slot,
+  approves a third proposal with it. On the validator the migration is one V1 transaction of
+  1,514 bytes, about 42,800 compute units.
 - The app's ways of signing do not cross. The digest of a vote, signed as a "Message" in
   section 8, is not a vote.
 - No vote needs blind signing. The device starts as a new install, where the setting is off,
@@ -233,9 +284,11 @@ the screen.
   transaction's number and the last slot. It does not say that #1 pays 1 SOL, or to whom: that
   is an account on chain, which the device does not see, and the person has to read it
   somewhere they trust. The multisig is an address of 44 characters to compare.
-- **The end of blind signing.** Only a Squads vote is read. Anything else a vector account does
-  is still a digest shown as 64 hex characters, which the app signs once blind signing is turned
-  on (section 8).
+- **The end of blind signing.** Only a Squads vote and a migration to the device's own next key
+  are read. Anything else a vector account does is still a digest shown as 64 hex characters,
+  which the app signs once blind signing is turned on (section 8).
+- **A key that runs out.** The migration here is signed at leaf 5, with 250 leaves left. One
+  signed at a key's last leaf has a single try, and that case is not run on a chain here.
 - **Squads' apps.** Only the program is exercised. Squads' interface, SDK and CLI are not
   involved.
 - **In Mollusk alone**, less than that: Mollusk does not check the Ed25519 signatures of

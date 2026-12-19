@@ -27,7 +27,7 @@ use solana_instruction::Instruction;
 use solana_message::v1::{Message, TransactionConfig};
 use vector_signer::VectorAccount;
 use vector_testing::load_vector;
-use vector_xmss::parse_identity;
+use vector_xmss::{parse_identity, PUBLIC_KEY_LEN};
 
 const SYSTEM: Address = address!("11111111111111111111111111111111");
 const INSTRUCTIONS_SYSVAR: Address = address!("Sysvar1nstructions1111111111111111111111111");
@@ -274,6 +274,12 @@ impl Chain {
         let identity = VectorAccount::identity(data).expect("an identity");
         let (_, leaf) = parse_identity(identity).expect("an XMSS identity");
         (account.nonce, leaf)
+    }
+
+    /// The XMSS public key a vector account holds.
+    pub fn vector_key(&self, address: &Address) -> [u8; PUBLIC_KEY_LEN] {
+        let identity = VectorAccount::identity(self.data(address)).expect("an identity");
+        parse_identity(identity).expect("an XMSS identity").0
     }
 
     /// One transaction: all of `instructions` or none. Returns the compute
