@@ -204,6 +204,26 @@ impl Device {
         self.signed(&format!("message {} {leaf}", hex(bytes)), leaf)
     }
 
+    /// Whether the device, its blind signing off, refuses to sign `bytes`
+    /// as a plain message, and asks nothing.
+    fn message_refused(&mut self, bytes: &[u8; 32], leaf: u32) -> bool {
+        self.ask(&format!("message {} {leaf}", hex(bytes))) == "blind off"
+    }
+
+    /// What the device's menu says of blind signing. `turn` sets it first.
+    fn blind(&mut self, turn: Option<bool>) -> bool {
+        let request = match turn {
+            None => "blind",
+            Some(true) => "blind on",
+            Some(false) => "blind off",
+        };
+        match self.ask(request).as_str() {
+            "blind on" => true,
+            "blind off" => false,
+            other => panic!("the device answered {other:?}"),
+        }
+    }
+
     fn stop(mut self) {
         let _ = writeln!(self.stdin, "quit");
         let _ = self.child.wait();
@@ -636,6 +656,8 @@ fn main() {
         "the account's address is a point of the curve: an Ed25519 key could exist for it",
     );
     println!("   created on chain ({units} compute units), lowest leaf 0");
+    check(!device.blind(None), "a new install signs blind");
+    println!("   blind signing     off, as on a new install: no vote below needs it");
 
     // ---- the multisig ----
     println!("\n3. A 2-of-3 Squads multisig");
@@ -955,6 +977,13 @@ fn main() {
     println!("\n8. The same bytes, signed as a plain message");
     let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, true);
     check(vote.leaf == 3, "this signature does not take leaf 3");
+    check(
+        device.message_refused(&vote.digest, vote.leaf) && device.next_leaf() == 3,
+        "the device signs blind before it is allowed to",
+    );
+    println!("   refused by the device: blind signing is off, and nothing is asked");
+    check(device.blind(Some(true)), "blind signing did not turn on");
+    println!("   blind signing turned on in the device's menu");
     let signed = device.message(&vote.digest, vote.leaf);
     show(&signed);
     let digest_shown =

@@ -12,6 +12,8 @@ the commands it reads on stdin, one line each on stdout:
     vote <vote> <leaf>      ->  signed <leaf> <signature> <message> <screens>
     cancel <vote>           ->  refused <next leaf>
     message <bytes> <leaf>  ->  signed <leaf> <signature> <message> <screens>
+                                or, blind signing being off:  blind off
+    blind [on|off]          ->  blind on|off
     next                    ->  next <next leaf>
     quit
 
@@ -26,7 +28,8 @@ vote is, builds the transaction and its Vector digest by itself, and shows
 the vote. Here the "user" is this script: it signs only if the screen says
 the vote it was asked to cast, and `cancel` reads the same screens and
 cancels. `message` has the app sign 32 bytes as they are, under the title
-"Message".
+"Message": blind signing, which the app refuses until it is turned on in its
+menu. `blind` reads that setting in the menu, and turns it first if told to.
 
 Each signature is checked twice before it is handed over: by the C verifier
 of this repository, and by Blueshift's solana-xmss crate.
@@ -140,8 +143,18 @@ def main():
                 _, sw = emu.recv()
                 t.check(sw == "DENY", f"a cancelled vote answered {sw}")
                 say("refused", t.key_status(emu, n, plen)["next"])
+            elif words[0] == "blind":
+                turn = {"on": True, "off": False}[words[1]] if words[1:] else None
+                say("blind", "on" if emu.blind(turn=turn) else "off")
             elif words[0] == "message":
                 message, leaf = bytes.fromhex(words[1]), int(words[2])
+                if not emu.blind():
+                    # The app refuses at once, and asks nothing.
+                    answer, sw = emu.call(t.INS_START, message)
+                    t.check(sw == "BLIND_OFF" and not answer,
+                            f"with blind signing off, a message answered {sw}")
+                    say("blind", "off")
+                    continue
                 seen = []
                 got, _, _, sig, signed, _ = t.sign(
                     emu, tools, SCHEME, pk, message, mode=0, expect_leaf=leaf, seen=seen

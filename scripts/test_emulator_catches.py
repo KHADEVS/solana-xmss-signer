@@ -181,6 +181,25 @@ FAULTS = [
         "    if (0) {\n",
         ["anza03"],
     ),
+    (
+        "blind signing is on until it is turned off",
+        "    return N_nv.blind == BLIND_ON;\n",
+        "    return N_nv.blind != BLIND_ON;\n",
+        ["bs03"],
+    ),
+    (
+        "32 bytes are put to the user with blind signing off",
+        "    if (!blind_allowed()) {\n        return io_send_sw(SW_BLIND_OFF);\n    }\n",
+        "    if (0) {\n        return io_send_sw(SW_BLIND_OFF);\n    }\n",
+        ["bs03"],
+    ),
+    (
+        "the setting is forgotten when the app starts again",
+        "    io_init();\n    menu();\n",
+        "    io_init();\n    {\n        uint32_t off = 0;\n"
+        "        nvm_write((void *) &N_nv.blind, &off, sizeof(off));\n    }\n    menu();\n",
+        ["bs03"],
+    ),
 ]
 
 

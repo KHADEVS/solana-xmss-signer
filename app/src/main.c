@@ -32,6 +32,9 @@
  *               where the key stands changes nothing, and is not asked about.
  *   INS 0x20  START    32 bytes; P1 = 0 a message, 1 a Vector digest  [approved on screen]
  *                                                    -> leaf BE32 | R0
+ *               Blind signing: the screen can show the 32 bytes and nothing of
+ *               what they stand for. Refused until the user turns it on in
+ *               the app's menu; the choice is kept in flash.
  *             START    P1 = 2 a Squads vote cast through Vector       [approved on screen]
  *               member | nonce | multisig | transaction BE64 | bump |
  *               0 approve, 1 reject | last slot BE64  -> leaf BE32 | R0
@@ -96,6 +99,7 @@
 #define SW_NO_EXPIRY    0x6A90
 #define SW_OTHER_SCHEME 0x6A91
 #define SW_LAST_LEAF    0x6A92
+#define SW_BLIND_OFF    0x6A93
 #define SW_BAD_P1       0x6B00
 #define SW_BAD_INS      0x6D00
 #define SW_BAD_CLA      0x6E00
@@ -120,12 +124,14 @@ static const char VECTOR_PREFIX[] = "vector:";
 
 /* Flash is written a page at a time, and a write cut by a power loss can
  * leave its whole page unreadable. So each thing written at a moment of its
- * own has pages to itself: the key, each copy of the leaf record, the tree. */
+ * own has pages to itself: the key, each copy of the leaf record, the tree,
+ * the setting. */
 #define FLASH_PAGE 512
 #define TREE_NODES 511 /* 2^(8+1) - 1 */
 #define TREE_PAGES ((TREE_NODES * XMSS_MAX_N + FLASH_PAGE - 1) / FLASH_PAGE)
 
 #define KEY_READY 0x584B4559 /* "XKEY" */
+#define BLIND_ON  0x424C4E44 /* "BLND": anything else is off, a blank flash too */
 
 typedef struct {
     uint32_t magic; /* KEY_READY once the tree below is whole */
@@ -148,11 +154,16 @@ typedef struct {
         uint8_t page[FLASH_PAGE];
     } copies[2];
     uint8_t tree[TREE_PAGES * FLASH_PAGE];
+    union {
+        uint32_t blind; /* BLIND_ON once the user allowed blind signing */
+        uint8_t setting_page[FLASH_PAGE];
+    };
 } nv_t;
 
 _Static_assert(sizeof(key_info_t) <= FLASH_PAGE, "the key on one page");
 _Static_assert(sizeof(xs_record_t) <= FLASH_PAGE, "a copy of the record on one page");
 _Static_assert(offsetof(nv_t, tree) == 3 * FLASH_PAGE, "the key, then the two copies");
+_Static_assert(offsetof(nv_t, blind) == (3 + TREE_PAGES) * FLASH_PAGE, "the setting on its page");
 
 const nv_t N_nv_real __attribute__((aligned(FLASH_PAGE)));
 #define N_nv (*(volatile nv_t *) PIC(&N_nv_real))
@@ -166,6 +177,12 @@ void xs_store_read(uint8_t copy, xs_record_t *out)
 void xs_store_write(uint8_t copy, const xs_record_t *in)
 {
     nvm_write((void *) &N_nv.copies[copy].record, (void *) in, sizeof(*in));
+}
+
+/* Whether the user allowed signing what the screen cannot explain. */
+static bool blind_allowed(void)
+{
+    return N_nv.blind == BLIND_ON;
 }
 
 /* ---- session ----------------------------------------------------------- */
@@ -357,17 +374,37 @@ static const uint8_t *tree_node(const xmss_params_t *p, size_t index)
 
 /* ---- screens ----------------------------------------------------------- */
 
+static char g_blind[12];
+static void blind_toggle(void);
+
 UX_STEP_NOCB(ux_ready_step, pnn, {&C_logo, "XMSS Signer", "is ready"});
 UX_STEP_NOCB(ux_note_step, bn, {"Prototype", "test keys only"});
+/* Both buttons on this step turn the setting over. */
+UX_STEP_CB(ux_blind_step, bn, blind_toggle(), {"Blind signing", g_blind});
 UX_STEP_VALID(ux_exit_step, pb, os_sched_exit(-1), {&C_icon_dashboard_x, "Quit"});
-UX_FLOW(ux_main_flow, &ux_ready_step, &ux_note_step, &ux_exit_step, FLOW_LOOP);
+UX_FLOW(ux_main_flow, &ux_ready_step, &ux_note_step, &ux_blind_step, &ux_exit_step, FLOW_LOOP);
+
+static void blind_text(void)
+{
+    strlcpy(g_blind, blind_allowed() ? "Enabled" : "Disabled", sizeof(g_blind));
+}
 
 static void menu(void)
 {
     if (G_ux.stack_count == 0) {
         ux_stack_push();
     }
+    blind_text();
     ux_flow_init(0, ux_main_flow, NULL);
+}
+
+static void blind_toggle(void)
+{
+    uint32_t value = blind_allowed() ? 0 : BLIND_ON;
+
+    nvm_write((void *) &N_nv.blind, &value, sizeof(value));
+    blind_text();
+    ux_flow_init(0, ux_main_flow, &ux_blind_step);
 }
 
 #define FIELDS 5
@@ -729,6 +766,11 @@ static int start(uint8_t mode, const uint8_t *data)
         return io_send_sw(SW_EXHAUSTED);
     } else {
         leaf = record.next_leaf;
+    }
+    /* The screen can show these 32 bytes and nothing of what they stand
+     * for: only if the user allowed that. */
+    if (!blind_allowed()) {
+        return io_send_sw(SW_BLIND_OFF);
     }
     g.asked_leaf = leaf;
     strlcpy(g_action[0], "Sign with", sizeof(g_action[0]));

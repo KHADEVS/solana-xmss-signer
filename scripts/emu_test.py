@@ -13,6 +13,9 @@ the emulated device, signs with it the way a host would, and checks:
     byte for byte the signature its signer makes for the same seed, leaf and
     message (and salt, where the reference takes one);
   - the screen shows the message that gets signed, and the leaf it takes;
+  - 32 bytes the screen cannot explain (a message, a Vector digest) are
+    refused until blind signing is turned on in the app's menu: off on a new
+    install, kept over a restart and a new key, and no vote needs it;
   - a Squads vote (Blueshift 0.3, the scheme of the vector-xmss verifier) is
     signed as the digest Vector gives its transaction, computed here on its
     own and checked first against the answers of Vector's SDK
@@ -53,6 +56,7 @@ SW = {
     0x6A84: "OUT_OF_BOUND", 0x6A88: "NO_KEY", 0x6A89: "NO_START", 0x6A8A: "RECORD_LOST",
     0x6A8B: "EXHAUSTED", 0x6A8C: "NOT_RESERVED", 0x6A8D: "OTHER_SALT", 0x6A8E: "BAD_LEAF",
     0x6A8F: "NOT_APPROVED", 0x6A90: "NO_EXPIRY", 0x6A91: "OTHER_SCHEME", 0x6A92: "LAST_LEAF",
+    0x6A93: "BLIND_OFF",
     0x6700: "BAD_LEN", 0x6A86: "BAD_DATA", 0x6B00: "BAD_P1",
 }
 MODE_VOTE = 2
@@ -321,6 +325,36 @@ class Emulator:
             time.sleep(0.1)
         raise SystemExit(f"the screen never showed {text!r}: {lines}")
 
+    def blind(self, turn=None):
+        """The app's setting, as its menu says it: whether it signs what the
+        screen cannot explain. `turn` sets it first, with both buttons."""
+        def setting():
+            deadline = time.time() + 10
+            while True:
+                lines = self.screen()
+                if lines[:1] == ["Blind signing"] or time.time() > deadline:
+                    return lines
+                time.sleep(0.1)
+
+        self.wait_text("is ready")
+        self.press("right")
+        self.press("right")
+        lines = setting()
+        check(lines in (["Blind signing", "Enabled"], ["Blind signing", "Disabled"]),
+              f"the menu does not show the setting: {lines}")
+        on = lines[1] == "Enabled"
+        if turn is not None and turn != on:
+            self.press("both")
+            time.sleep(0.3)
+            lines = setting()
+            on = not on
+            check(lines == ["Blind signing", "Enabled" if on else "Disabled"],
+                  f"both buttons did not turn the setting over: {lines}")
+        self.press("left")
+        self.press("left")
+        self.wait_text("is ready")
+        return on
+
     def answer(self, first_text, approve=True, yes="Approve", no="Reject"):
         """Walk the question on screen to its end and answer it. Returns every
         screen passed on the way."""
@@ -484,6 +518,9 @@ def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
         print("   a Squads vote is refused: the transaction names another scheme's verifier")
         return
 
+    # A vote is read on the screen: it needs no blind signing.
+    check(not emu.blind(turn=False), "blind signing did not turn off")
+
     # What is not a vote the device signs: nothing is asked, nothing is spent.
     for what, data, want in (
         ("a short vote", vote.wire()[:-1], "BAD_LEN"),
@@ -552,9 +589,12 @@ def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
     leaf3, _, _, sig3, signed3 = sign_vote(emu, tools, name, pk, wide, first + 2)
     check(tools.verify(name, pk, signed3, sig3) == f"valid at leaf {leaf3}", "the widest vote's signature")
     check(key_status(emu, n, plen)["next"] == first + 3, "three votes did not take three leaves")
+    _, sw = emu.call(INS_START, tag(b"blind"), p1=1)
+    check(sw == "BLIND_OFF", f"the votes were signed with blind signing on: {sw}")
+    check(emu.blind(turn=True), "blind signing did not turn back on")
     print(f"   Squads votes signed at leaves {first} to {first + 2}: the screen says the vote, the "
           "multisig, the transaction and the last slot; the signature is the one of Vector's digest "
-          "for that vote and of no other")
+          "for that vote and of no other; blind signing was off")
 
 
 def run_scheme(elf, tools, work, name, first_run):
@@ -656,6 +696,25 @@ def run_scheme(elf, tools, work, name, first_run):
         _, sw = emu.call(INS_FINISH, be32(0))
         check(sw in ("NOT_RESERVED", "NOT_APPROVED"), f"FINISH with nothing reserved answered {sw}")
 
+        # Blind signing: off on a new install. Until the menu turns it on,
+        # 32 bytes the screen cannot explain are refused, and nothing is asked.
+        if first_run:
+            check(not emu.blind(), "a new install signs blind")
+        else:
+            check(emu.blind(), "the setting did not survive a restart and a new key")
+            check(not emu.blind(turn=False), "blind signing did not turn off")
+        probe = hashlib.sha256(b"emu blind " + name.encode()).digest()
+        for mode in (0, 1):
+            answer, sw = emu.call(INS_START, probe, p1=mode)
+            check(sw == "BLIND_OFF" and not answer,
+                  f"with blind signing off, START P1={mode} answered {sw}")
+        check(key_status(emu, n, plen)["next"] == 0, "a START refused for the setting spent a leaf")
+        _, sw = emu.call(INS_FINISH, be32(0))
+        check(sw in ("NOT_RESERVED", "NOT_APPROVED"), f"FINISH after such a refusal answered {sw}")
+        check(emu.blind(turn=True), "blind signing did not turn on")
+        print("   blind signing is off until the app's menu turns it on: before, a message and a "
+              "Vector digest are refused and nothing is asked")
+
         # A first signature.
         m1 = hashlib.sha256(b"emu message 1 " + name.encode()).digest()
         leaf, c, r0, sig, signed, tried = sign(emu, tools, name, pk, m1, expect_leaf=0)
@@ -749,6 +808,7 @@ def run_scheme(elf, tools, work, name, first_run):
               f"the record did not survive a restart: {st}")
         _, sw = emu.call(INS_FINISH, be32(c3))
         check(sw == "NOT_APPROVED", f"FINISH right after a restart answered {sw}")
+        check(emu.blind(), "the setting did not survive a restart")
         leaf, c_r, r0_r, sig_r, _, _ = sign(emu, tools, name, pk, m3, expect_leaf=200)
         check((c_r, r0_r, sig_r) == (c3, r0_3, sig3), "after a restart the same message gave another answer")
         m4 = hashlib.sha256(b"emu message 4 " + name.encode()).digest()

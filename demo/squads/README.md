@@ -42,6 +42,7 @@ In Mollusk (`scripts/demo_squads.sh`):
    XMSS public key   af5799f6ef13c916dff5d19c16871485b0c9a53f4b4c8403bbc8a5d2c84f11f78fc78a93f10c2a096e
    Vector account    6xHBay7yMNrdTEt6FE5PwNAaDVuiZoLozikUErdjqNrA
    created on chain (12477 compute units), lowest leaf 0
+   blind signing     off, as on a new install: no vote below needs it
 
 3. A 2-of-3 Squads multisig
    multisig   Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed
@@ -106,6 +107,8 @@ In Mollusk (`scripts/demo_squads.sh`):
    refused: the expired vote, sent once more (the verifier: LeafUsed)
 
 8. The same bytes, signed as a plain message
+   refused by the device: blind signing is off, and nothing is asked
+   blind signing turned on in the device's menu
       on the device    Sign with: XMSS key
       on the device    Message: 136285d93084872658c76286475f46cd3ee5649c1ce2961a8a25b12464a9dfd5
       on the device    Leaf: 3 of 256
@@ -126,7 +129,7 @@ In Mollusk (`scripts/demo_squads.sh`):
    the same signature, in the transaction that approves #2: refused (the verifier: MissingRequiredSignature)
    #2 is as it was: Bob's approval, the device's rejection
 
-92 checks passed
+95 checks passed
 ```
 
 The device is not given the digests printed above. It is told what each vote is, in 114 bytes,
@@ -148,19 +151,19 @@ The validator runs mainnet's feature set: 258 of the 287 features this release k
    Runtime         a local validator, version 4.3.0, at http://127.0.0.1:8899
 
    refused: the vote in the member's name, zeros where its signature would be (the validator, before any program: SignatureFailure)
-   the device is told the vote: approve #1, until slot 179, at leaf 0
-      on the device    Valid until: slot 179
+   the device is told the vote: approve #1, until slot 183, at leaf 0
+      on the device    Valid until: slot 183
 
    landed (49773 compute units): #1 is Approved, 2 of 2
    sent as a V1 transaction of 1497 bytes, the relayer's signature in it
    the relayer paid 5000 lamports for it, the member's account nothing
 
-   signed at leaf 1 but sent after slot 191: refused (Vector: Expired)
-   signed again at leaf 2: landed (49462 compute units), #2 holds one rejection
+   signed at leaf 1 but sent after slot 195: refused (Vector: Expired)
+   signed again at leaf 2: landed (49460 compute units), #2 holds one rejection
 
 The validator put 19 transactions in blocks; 11 of them failed there, each with the error named above
 
-94 checks passed
+97 checks passed
 ```
 
 - **The feature set.** The script lists the features of the local validator and of mainnet with
@@ -180,7 +183,7 @@ The validator put 19 transactions in blocks; 11 of them failed there, each with 
 - **From run to run.** The local chain is a new one each time and starts at slot 0. Vector
   makes an account's first nonce from the latest slot hash, so the digests differ in every
   run, and the slots by a few. The compute units follow by a few units: 49,769 to 49,775 for
-  the approval over four runs, 49,771 in Mollusk.
+  the approval over five runs, 49,771 in Mollusk.
 
 ## What the run establishes
 
@@ -203,6 +206,9 @@ The validator put 19 transactions in blocks; 11 of them failed there, each with 
   and the chain then moves past both.
 - The app's ways of signing do not cross. The digest of a vote, signed as a "Message" in
   section 8, is not a vote.
+- No vote needs blind signing. The device starts as a new install, where the setting is off,
+  and signs every vote that way. Asked in section 8 for a signature of 32 bytes it cannot
+  explain, it refuses and asks nothing, until the setting is turned on in its menu.
 - A validator under mainnet's feature set accepts the vote as it would be sent: one V1
   transaction of 1,497 bytes, about 49,800 compute units, one Ed25519 signature. Whoever sends
   it pays the fee, 5,000 lamports here. The member's account pays nothing, and its balance does
@@ -227,8 +233,9 @@ the screen.
   transaction's number and the last slot. It does not say that #1 pays 1 SOL, or to whom: that
   is an account on chain, which the device does not see, and the person has to read it
   somewhere they trust. The multisig is an address of 44 characters to compare.
-- **The end of blind signing.** The app still signs a message and a bare Vector digest shown as
-  64 hex characters (section 8), and nothing in it turns that off. Only a Squads vote is read.
+- **The end of blind signing.** Only a Squads vote is read. Anything else a vector account does
+  is still a digest shown as 64 hex characters, which the app signs once blind signing is turned
+  on (section 8).
 - **Squads' apps.** Only the program is exercised. Squads' interface, SDK and CLI are not
   involved.
 - **In Mollusk alone**, less than that: Mollusk does not check the Ed25519 signatures of
