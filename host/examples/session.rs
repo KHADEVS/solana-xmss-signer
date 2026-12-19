@@ -4,12 +4,23 @@
 //!
 //!     session (--speculos <host:port> | --hidraw [<node>]) [--tools <dir>]
 //!             [--scheme bs03|bs04|anza03] [--tree 0] [--votes 2]
-//!             [--migrations 1] [--signatures 3] [--first N]
+//!             [--migrations 1] [--signatures 3] [--first N] [--replace]
 //!
 //! `--speculos` is the app in Ledger's emulator, on its APDU port.
 //! `--hidraw` is a device on USB (Linux): the first Ledger found, or the
 //! node given. Each signature spends a leaf of the key, for good: test keys
 //! only.
+//!
+//! A device with no key gets the key the session is for. A device that
+//! holds another key keeps it, and the session stops, unless `--replace`
+//! says to create the session's key in its place: the device keeps one key
+//! and the record of one key, so the key replaced, if it ever comes back,
+//! has to be told its first leaf again by someone who knows it.
+//!
+//! A key with no first leaf is given the one `--first` says. Without it
+//! the session stops, and the device has only been read. A key just
+//! created is the one its seed always gives: it may have signed before,
+//! and only its owner knows. `--first 0` is for a key that never signed.
 //!
 //! For each vote and each migration the session prints what the device's
 //! screens have to say. The person compares, line by line, and signs or
@@ -44,6 +55,15 @@ fn fail(what: impl AsRef<str>) -> ! {
     process::exit(1)
 }
 
+/// The session does not choose where a key starts: a leaf that signed
+/// once must not sign again, and only the key's owner knows which did.
+fn no_first_leaf(which: &str) -> ! {
+    fail(format!(
+        "{which} has no first leaf, and the session does not choose one: say --first 0 for \
+         a key that has never signed, or --first N, above every leaf it ever signed at"
+    ))
+}
+
 fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     let mut hash = Sha256::new();
     for part in parts {
@@ -61,13 +81,14 @@ struct Args {
     migrations: u32,
     signatures: u32,
     first: Option<u32>,
+    replace: bool,
 }
 
 fn usage() -> ! {
     eprintln!(
         "usage: session (--speculos <host:port> | --hidraw [<node>]) [--tools <dir>]\n\
          \x20              [--scheme bs03|bs04|anza03] [--tree 0] [--votes 2]\n\
-         \x20              [--migrations 1] [--signatures 3] [--first N]"
+         \x20              [--migrations 1] [--signatures 3] [--first N] [--replace]"
     );
     process::exit(2)
 }
@@ -234,9 +255,15 @@ fn votes<T: Transport>(device: &mut Device<T>, args: &Args, timings: &mut Timing
 
 fn migrations<T: Transport>(device: &mut Device<T>, args: &Args, timings: &mut Timings) {
     let leaves = args.scheme.leaves();
+    let Some(next_tree) = args.tree.checked_add(1) else {
+        println!(
+            "   no migration: tree {} is the last of its account",
+            args.tree
+        );
+        return;
+    };
     println!(
-        "the next key: the device works out the public key of tree {}, a leaf at a time",
-        args.tree + 1
+        "the next key: the device works out the public key of tree {next_tree}, a leaf at a time"
     );
     let started = Instant::now();
     let next_key = match device.next_key(|_| ()) {
@@ -268,7 +295,7 @@ fn migrations<T: Transport>(device: &mut Device<T>, args: &Args, timings: &mut T
             "migration {i} of {}: the device has to show these screens, and nothing else",
             args.migrations
         );
-        show(&migration.screens(args.tree + 1, leaf, leaves));
+        show(&migration.screens(next_tree, leaf, leaves));
         println!("   if they do, answer \"Sign migration\"; if not, \"Cancel\"");
         let expected = migration
             .reading(&next_key, leaf)
@@ -293,6 +320,7 @@ fn main() {
         migrations: 1,
         signatures: 3,
         first: None,
+        replace: false,
     };
     let mut link = None;
     let mut at = 0;
@@ -310,6 +338,11 @@ fn main() {
                 let node = value.filter(|v| !v.starts_with("--")).map(str::to_string);
                 at += usize::from(node.is_some());
                 link = Some(("--hidraw", node));
+                at += 1;
+                continue;
+            }
+            "--replace" => {
+                args.replace = true;
                 at += 1;
                 continue;
             }
@@ -343,14 +376,33 @@ fn main() {
         Err(error) => fail(format!("VERSION: {error}")),
     }
 
-    let mut created = false;
     let held_key = device
         .key()
         .unwrap_or_else(|error| fail(format!("KEY: {error}")));
     let wanted = |key: &Key| (key.scheme, key.account, key.tree) == (args.scheme, 0, args.tree);
+    if let Some(other) = held_key.as_ref().filter(|key| !wanted(key)) {
+        let holds = format!(
+            "the device holds a {} key (account {}, tree {})",
+            other.scheme, other.account, other.tree
+        );
+        // The device keeps one key and one record: the key replaced, if
+        // it comes back, has lost where it stood.
+        if !args.replace {
+            fail(format!(
+                "{holds}, not the one this session is for: it is not replaced unless \
+                 --replace says so"
+            ));
+        }
+        println!("{holds}: the one created now replaces it");
+    }
     let mut key = match held_key.filter(wanted) {
         Some(key) => key,
         None => {
+            // Checked before the minute a key takes: so far the device has
+            // only been read.
+            if args.first.is_none() {
+                no_first_leaf("the key this session creates");
+            }
             println!(
                 "creating a {} key (account 0, tree {}): approve on the device",
                 args.scheme_name, args.tree
@@ -384,17 +436,15 @@ fn main() {
                 spread(&times[..times.len() - 1]),
                 1000.0 * times[times.len() - 1].as_secs_f64()
             );
-            created = true;
             key
         }
     };
     println!("public key {}", hex(&key.public_key));
 
     if key.record != Record::Set {
-        if args.first.is_none() && !created {
-            fail("this key has no first leaf, and this run did not create it: say --first N");
-        }
-        let first = args.first.unwrap_or(0);
+        let Some(first) = args.first else {
+            no_first_leaf("this key")
+        };
         println!("setting the first leaf to {first}: approve on the device");
         if let Err(error) = device.set_first_leaf(first) {
             fail(format!("FIRST: {error}"));

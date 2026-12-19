@@ -2,7 +2,7 @@
 """A session on a real device, over USB: create a key, sign, and time each step.
 
     device_session.py <tools dir> [--scheme bs03] [--tree 0] [--votes 2]
-                      [--migrations 1] [--signatures 3] [--first N]
+                      [--migrations 1] [--signatures 3] [--first N] [--replace]
 
 The person at the device approves each question on its screen. Every
 signature is checked with the C verifier and with the scheme's own crate.
@@ -26,8 +26,14 @@ The device's seed is not known here, so the key cannot be derived a second
 time on the host as the emulator test does: what is checked is that the
 signatures verify under the public key the device gives.
 
-A key with no first leaf gets leaf 0 if this run created it. Otherwise the
-run stops: the first leaf of an existing key is for its owner to say (--first).
+A key with no first leaf is given the one --first says. Without it the run
+stops, and the device has only been read. A key just created is the one
+its seed always gives: it may have signed before, and only its owner knows.
+--first 0 is for a key that never signed.
+
+A device that holds another key keeps it, and the run stops, unless
+--replace says to create the session's key in its place: the device keeps
+one key and the record of one key.
 
 Needs ledgerblue. Each signature spends a leaf of the key, for good.
 """
@@ -94,8 +100,12 @@ def key_status(dev, n, plen):
     out, sw, _ = dev.call(INS_KEY)
     if sw != 0x9000:
         raise SystemExit(f"KEY answered {sw:#06x}: is the app open on the device?")
-    if out[0] == 0:
+    # "No key" is one byte, and nothing after it: the late answer of another
+    # command, which may start the same, is not one.
+    if bytes(out) == b"\x00":
         return None
+    if len(out) < 16 or out[0] != 1:
+        raise SystemExit(f"KEY: not an answer of the app: {bytes(out).hex()}")
     return {
         "scheme": out[1],
         "account": struct.unpack(">I", out[2:6])[0],
@@ -239,6 +249,14 @@ def migrations(dev, args, pk, n, plen, timings):
         complete(dev, args, pk, n, leaf, r0, move.signed(new_key, leaf), timings)
 
 
+def no_first_leaf(which):
+    """The session does not choose where a key starts: a leaf that signed once
+    must not sign again, and only the key's owner knows which did."""
+    raise SystemExit(f"{which} has no first leaf, and the session does not choose one: say "
+                     "--first 0 for a key that has never signed, or --first N, above every "
+                     "leaf it ever signed at")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tools")
@@ -248,6 +266,7 @@ def main():
     ap.add_argument("--migrations", type=int, default=1)
     ap.add_argument("--signatures", type=int, default=3)
     ap.add_argument("--first", type=int)
+    ap.add_argument("--replace", action="store_true")
     args = ap.parse_args()
     scheme_id, n, plen, salt_len = SCHEMES[args.scheme]
 
@@ -257,9 +276,21 @@ def main():
         raise SystemExit(f"VERSION answered {sw:#06x}: is the app open on the device?")
     print(f"app version {'.'.join(map(str, out))}")
 
-    created = False
     st = key_status(dev, n, plen)
-    if st is None or (st["scheme"], st["account"], st["tree"]) != (scheme_id, 0, args.tree):
+    wanted = st is not None and (st["scheme"], st["account"], st["tree"]) == (scheme_id, 0, args.tree)
+    if st is not None and not wanted:
+        # The device keeps one key and one record: the key replaced, if it
+        # comes back, has lost where it stood.
+        name = {number: name for name, (number, *_) in SCHEMES.items()}.get(st["scheme"], st["scheme"])
+        holds = f"the device holds a {name} key (account {st['account']}, tree {st['tree']})"
+        if not args.replace:
+            raise SystemExit(f"{holds}, not the one this session is for: it is not replaced "
+                             "unless --replace says so")
+        print(f"{holds}: the one created now replaces it", flush=True)
+    if not wanted:
+        # Checked before the minute a key takes: so far the device has only been read.
+        if args.first is None:
+            no_first_leaf("the key this session creates")
         print(f"creating a {args.scheme} key (account 0, tree {args.tree}): approve on the device", flush=True)
         _, sw, _ = dev.call(INS_CREATE, bytes([scheme_id]) + be32(0) + be32(args.tree), patience=300)
         if sw != 0x9000:
@@ -275,7 +306,6 @@ def main():
                 print(f"   {i + 1} leaves, {time.perf_counter() - started:.0f} s", flush=True)
         print(f"key created in {time.perf_counter() - started:.1f} s")
         print(f"   a leaf: {spread(times[:-1])}; the last one, with the tree above: {1000 * times[-1]:.0f} ms")
-        created = True
         st = key_status(dev, n, plen)
         if st is None:
             raise SystemExit("the key is not ready after its last leaf")
@@ -283,11 +313,10 @@ def main():
     print(f"public key {pk.hex()}")
 
     if st["record"] != 0:
-        if args.first is None and not created:
-            raise SystemExit("this key has no first leaf, and this run did not create it: say --first N")
-        first = args.first if args.first is not None else 0
-        print(f"setting the first leaf to {first}: approve on the device", flush=True)
-        _, sw, _ = dev.call(INS_FIRST, be32(first), patience=300)
+        if args.first is None:
+            no_first_leaf("this key")
+        print(f"setting the first leaf to {args.first}: approve on the device", flush=True)
+        _, sw, _ = dev.call(INS_FIRST, be32(args.first), patience=300)
         if sw != 0x9000:
             raise SystemExit(f"FIRST answered {sw:#06x}")
     elif args.first is not None:

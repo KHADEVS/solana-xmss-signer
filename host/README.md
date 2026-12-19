@@ -53,7 +53,9 @@ let signature = device.sign_vote(&vote)?; // waits for the person's answer
 
 `examples/session.rs` is a whole session written this way: a key, votes and a migration to read
 on the device, then messages signed blind, with the time each step takes. `examples/key.rs` only
-reads: who answers on the device, and where its key stands.
+reads: who answers on the device, and where its key stands. The session chooses neither a
+key's first leaf (`--first N`; without it, it stops) nor to replace the key a device holds
+(`--replace`).
 
 ## With Vector's SDK
 
@@ -118,7 +120,7 @@ macOS was not tried.
 |---|---|
 | `scripts/test_host.sh` | Without a device (`cargo test`): what the library makes of a vote and of a migration against the answers of Vector's SDK (64 and 48 cases: proposal address, key hash, digest, message, screens); the signatures the two projects published, verified or refused as their files say, and the search finding their salts; a signature from start to end against a device that is a script, command for command and byte for byte, with the answers a device should never give (a signature that does not verify, a short part, another length) and each refusal. |
 | `scripts/test_host_catches.sh` | Those tests fail on each of 27 faults planted in the library. With `--emulator`, 4 more that only the app can show. |
-| `scripts/test_host_emulator.sh` | Against the app in Speculos, with a script as the person: the session of `examples/session.rs`, where two votes and a migration are signed only if the screens are the ones the library said, and every signature is verified by the library and by Blueshift's crate; the same session stopped by a vote that is not the one expected; and `examples/checks.rs`, 90 checks of the edges: refusals, a request asked twice, a transaction that is not the one expected, a cancelled vote, the key's last leaf, a spent key, and a key of each of the other two schemes. |
+| `scripts/test_host_emulator.sh` | Against the app in Speculos, with a script as the person: the session of `examples/session.rs`, where two votes and a migration are signed only if the screens are the ones the library said, and every signature is verified by the library and by Blueshift's crate; the same session stopped by a vote that is not the one expected; and `examples/checks.rs`, 90 checks of the edges: refusals, a request asked twice, a transaction that is not the one expected, a cancelled vote, the key's last leaf, a spent key, and a key of each of the other two schemes. Last, what the session does not do unasked: with no first leaf given it stops before it asks the device for a key, at a device that holds another key it stops and that key stands where it stood, `--replace` replaces it, and the check fails when the session is given `--first 0` or `--replace` where it is expected to stop. |
 
 ## Not done
 
