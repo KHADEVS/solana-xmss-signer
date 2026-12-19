@@ -1,7 +1,8 @@
 # XMSS Signer
 
 A hardware signer for Solana's stateful post-quantum keys. A Ledger app holds the XMSS secret
-and the leaf counter; a small host tool does the one step a secure element is too slow for.
+and the leaf counter; the host does the one step a secure element is too slow for, and a Rust
+library ([host](host/README.md)) is that host.
 
 **Prototype. It runs in the Ledger emulator, and has had one session on a Nano S Plus
 ([below](#on-a-nano-s-plus)). Test keys only, never real funds.**
@@ -207,8 +208,11 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. Blind signing is off on a new install: a message and a Vector digest are refused and nothing is asked until the menu turns it on, the votes are signed with it off, and the setting survives a restart and a new key. The key of the next tree, worked out by the app a leaf a call, is the one that crate builds from the seed for that tree. A migration is shown in words and signed as Vector's digest of the transaction that moves the account to that key, computed apart from the app in code checked first against the SDK's answers; the signature holds for that account and that key and for no neighbour of them. Without the device's own next key, or after a restart, there is nothing to sign. The key's last leaf, which no vote takes, signs a migration. |
 | `scripts/test_emulator_catches.sh` | The emulator test fails on each of 35 faults planted in the app, 10 of them in the vote, 8 in the migration and 3 in the blind-signing setting. |
 | `scripts/device_rehearsal.sh` | The session written for a real device (`device_session.py`), run against the emulator through the same USB library, with a script in the person's place. It creates a key, signs two votes and a migration to the device's next key only if the screens are the ones the session printed, turns blind signing on when the session asks for it, and approves three messages shown in hex. Every signature verifies with the C verifier and with Blueshift's crate. With another vote expected than the one shown, the vote is cancelled on the device and the session stops. It rehearses the session's code and measures nothing. |
-| `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device shows the vote and its signature approves a proposal through Vector: the funds move. A signature moved to another proposal, changed, replayed or expired is refused, and so is one the user read as a rejection, put in the transaction that approves. Every vote is signed with blind signing off. Then the account moves to the device's next key, in a migration the device reads and whose key it names itself; the key it left is refused, and the new one votes. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
-| `scripts/demo_squads_catches.sh` | That run fails when the device is shown another vote than the one to cast. |
+| `scripts/test_host.sh` | The Rust library (`host/`), without a device. What it makes of a vote and of a migration equals the answers of Vector's SDK, for the same 64 and 48 cases, screens included. It verifies or refuses the signatures the two projects published as their files say, and its search finds their salts. Against a device that is a script it signs from start to end, command for command and byte for byte, and turns into errors the answers a device should never give: a signature that does not verify under the device's key, a short part, another length, another app. |
+| `scripts/test_host_catches.sh` | Those tests fail on each of 23 faults planted in the library. With `--emulator`, the checks below fail on each of 4 more, which only the app can show. |
+| `scripts/test_host_emulator.sh` | The library against the app in Speculos, with the rehearsal's script as the person. A session (`host/examples/session.rs`) creates a key and signs two votes and a migration only if the screens are the ones the library said they would be, then three messages; every signature is verified by the library and by Blueshift's crate. With another vote expected than the one shown, the vote is cancelled on the device and the session stops. Then 90 checks of the edges (`host/examples/checks.rs`): each refusal by its name, a request asked twice answered with the same leaf and the same bytes, a transaction that is not the one expected turned away before the device is asked, a cancelled vote that spends nothing, the last leaf, a spent key, and a key of each of the other two schemes. |
+| `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device shows the vote and its signature approves a proposal through Vector: the funds move. A signature moved to another proposal, changed, replayed or expired is refused, and so is one the user read as a rejection, put in the transaction that approves. Every vote is signed with blind signing off. Then the account moves to the device's next key, in a migration the device reads and whose key it names itself; the key it left is refused, and the new one votes. With `DEMO_HOST=library` every command to the app comes from the Rust library, which is handed what Vector's SDK wants signed. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
+| `scripts/demo_squads_catches.sh` | That run fails when the device is shown another vote than the one to cast, and so does the run through the library when the person expects another vote than the one shown. |
 | `scripts/demo_squads_validator.sh` | The same run on a local validator (Agave 4.3.0) whose feature set is mainnet's, compared with mainnet's before each run. Every transaction is a signed V1 transaction sent over RPC, and one that a program refuses lands in a block as a failure. |
 
 The reference crates are built from source at pinned versions (`refgen/Cargo.toml`): crates.io
@@ -267,7 +271,10 @@ emulator has not shown it.
 - The rule that the last leaf signs only a migration to another key, for digests: a vote refuses
   the last leaf, a digest signed blind still takes it.
 - More than one key at a time.
-- A host library in Rust. `tools/xmsstool.c` is a command-line stand-in.
+- A signature on a device through the Rust library. Its signatures were made by the app in the
+  emulator. On the Nano S Plus it has only read, through its own USB transport (Linux hidraw):
+  the app's name, its version and the key, which was the one of the session above. That session
+  went through `scripts/device_session.py`. There is no USB transport for Windows or macOS.
 
 ## Layout
 
@@ -275,7 +282,9 @@ emulator has not shown it.
 core/      the scheme, the leaf record, the reading of a Squads vote and of a key migration:
            portable C99, no allocation
 app/       the Ledger app (Nano S Plus): seed, flash, screen, commands
-tools/     xmsstool: salt search, verification, public key
+host/      the host's side as a Rust library: the app's commands, the salt search, every
+           signature checked before it is handed over
+tools/     xmsstool: salt search, verification, public key, from the command line
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
 test/      the desktop tests, the published vectors, and what a session on a device printed
 formal/    a TLA+ model of the leaf record
@@ -294,7 +303,8 @@ scripts/test_all.sh               # and the app in the emulator: the Ledger SDK
 
 Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_app.sh`,
 `test_emulator.sh`, ...). Build products go to `$XMSS_BUILD`, outside the source tree.
-`sh formal/check.sh` runs the model; it needs Java and takes a few minutes.
+`sh formal/check.sh` runs the model; it needs Java and takes a few minutes. The Rust library
+builds on its own: `cargo test` in `host/` needs a C compiler and nothing of the Ledger SDK.
 
 `scripts/device_install.sh` and `scripts/device_session.py` are for a session on a real
 Nano S Plus: a key, two Squads votes and a migration to read on the screen, then signatures of
