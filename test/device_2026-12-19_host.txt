@@ -6,9 +6,12 @@ passed in by usbipd-win 5.3.0. Every command went through the Rust library of ho
 (commit 424708c, release build) and its own hidraw transport: no ledgerblue, no hidapi,
 no xmsstool. `--tools` is for refgen alone, which checks each signature a second time.
 What follows each heading is what the program printed, unchanged; our notes are in
-square brackets. A person answered the three questions on the device. The lines of the
-three questions were sent to them as the first one came up, and they said afterwards
-that the screens had shown those lines.
+square brackets. A person answered the six questions on the device, and turned "Blind
+signing" on before the three messages and off after them. The lines of the first three
+questions, the votes and the migration, were sent to them as the first one came up, and
+they said afterwards that the screens had shown those lines. For the messages, the first
+and last characters of each and its leaf were sent the same way; whether they were
+compared was not said.
 
 == 17:56  key --hidraw   [reads only; 22 runs that evening before the session, the same key and leaf each time]
 device at /dev/hidraw0
@@ -75,3 +78,27 @@ signature 1 of 1: approve 516dc3fd42c36bf93c0ca1e375dba78a1e5d5e3154018d4d06b85b
    Then press Enter here.
 no answer: stopped with blind signing off
 [session ended with status 1 at once. key --hidraw then gave the same key, still at leaf 13.]
+
+== 18:07  session --hidraw --tools <tools> --votes 0 --migrations 0 --signatures 3   ["Blind signing" turned to Enabled by the person]
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 3: approve 516dc3fd42c36bf93c0ca1e375dba78a1e5d5e3154018d4d06b85b05a917d4a1 on the device
+   leaf 13: 79 salts tried in 0.00 s, FINISH 157 ms, READ 57 ms, verified by both
+signature 2 of 3: approve a33fa16e7b6bc2d6bed3a8f224261a741ef57f5c7162b752ed3b41af96e9e6fc on the device
+   leaf 14: 158 salts tried in 0.00 s, FINISH 142 ms, READ 52 ms, verified by both
+signature 3 of 3: approve c110d49f2296d87997eb5725af60064beeac8166338f7e08efd260aeca20f2dc on the device
+   leaf 15: 160 salts tried in 0.00 s, FINISH 155 ms, READ 56 ms, verified by both
+3 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 154.8 ms, 142.0 to 156.7
+   READ (the signature over the link): median 56.0 ms, 52.1 to 57.1
+   host search: median 0.1 ms, 0.1 to 0.1
+[session ended with status 0 at 18:09:25. key --hidraw then gave the same key, at leaf 16.]
+
+== 18:10  session --hidraw --tools <tools> --votes 0 --migrations 0 --signatures 1   [its input closed, "Blind signing" back on Disabled]
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 1: approve 5cafdfb2d5749710e63c72d225542336c4af659ac08795bb68d0f91c1fdc4742 on the device
+   refused: blind signing is off. On the device, go to "Blind signing" in the app's menu and press both buttons: it then says "Enabled".
+   Then press Enter here.
+no answer: stopped with blind signing off
+[session ended with status 1 at once. key --hidraw then gave the same key, still at leaf 16.]

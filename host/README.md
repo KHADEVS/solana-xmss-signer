@@ -99,11 +99,12 @@ links are here.
 - `Speculos`: the emulator's APDU port, over TCP.
 - `Hidraw` (Linux): a Ledger on USB through the kernel's hidraw node, with Ledger's framing of
   commands into 64-byte reports. On a Nano S Plus, on 2026-12-19, `examples/key.rs` found the
-  device and read its key 20 times in a row, and `examples/session.rs` signed two votes and a
-  migration, a person answering on the device: FINISH in 148 to 149 ms, the 1,037 bytes read
-  in 54 ms, each signature verified here and by Blueshift's crate. A plain message was
-  refused, blind signing being off. `../test/device_2026-12-19_host.txt` is what they printed.
-  Its framing is also tested on bytes, both ways.
+  device and read its key 20 times in a row, and `examples/session.rs` signed two votes, a
+  migration and three plain messages, a person answering on the device: FINISH in 142 to
+  157 ms, the 1,037 bytes read in 52 to 57 ms, each signature verified here and by Blueshift's
+  crate. With blind signing off, a plain message was refused. No answer was lost.
+  `../test/device_2026-12-19_host.txt` is what they printed. Its framing is also tested on
+  bytes, both ways.
 
 There is no USB transport for Windows or macOS. The trait is there so that another link can be
 put behind it, and `hid::reports` and `hid::Answer` are Ledger's framing of a command and of
@@ -121,8 +122,8 @@ macOS was not tried.
 
 ## Not done
 
-- On a device: a key created, a first leaf set and a message signed blind through this
-  library. Those ran against the emulator only.
+- On a device: a key created and a first leaf set through this library. Those ran against the
+  emulator only.
 - A USB link on Windows or macOS, and any build on macOS.
 - A key restored on another device: `set_first_leaf` takes the leaf to start from, and only the
   key's owner knows it. Nothing here helps them find it.
