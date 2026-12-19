@@ -25,6 +25,7 @@ DEBUG ?= 0
 # desktop. Only the hash and the storage are the device's own (src/).
 APP_SOURCE_PATH += src
 APP_SOURCE_FILES += ../core/xmss_core.c ../core/xmss_signer.c ../core/squads_vote.c
+APP_SOURCE_FILES += ../core/vector_parts.c ../core/vector_migrate.c
 INCLUDES_PATH += ../core
 
 include $(BOLOS_SDK)/Makefile.standard_app

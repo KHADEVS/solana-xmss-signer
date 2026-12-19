@@ -1,17 +1,19 @@
 //! Reference cases for the device's own reading of a vote
-//! (`core/squads_vote.c`): what Vector's SDK and Squads' addresses give, one
-//! case a line.
+//! (`core/squads_vote.c`) and of a migration (`core/vector_migrate.c`): what
+//! Vector's SDK and Squads' addresses give, one case a line.
 //!
 //! ```text
 //! vote <member> <nonce> <multisig> <index> <bump> <0 approve, 1 reject>
 //!      <valid until> <leaf> <proposal> <digest> <message> <multisig, base58>
 //! base58 <address, hex> <address, base58>
+//! migrate <account> <nonce> <payer> <new public key> <valid until> <leaf>
+//!         <key hash> <digest> <message>
 //! ```
 //!
-//! The digest is the one `vector_signer::prepare` returns for the vote's
+//! The digest is the one `vector_signer::prepare` returns for the
 //! transaction, and the message what its XMSS key signs. The device is given
-//! the fields before the proposal, and must find the rest by itself. The
-//! cases are the same at every run.
+//! the fields before the proposal, or before the key hash, and must find the
+//! rest by itself. The cases are the same at every run.
 
 use sha2::{Digest, Sha256};
 use solana_address::Address;
@@ -34,12 +36,19 @@ fn number(case: u32, what: &str) -> u64 {
     u64::from_le_bytes(*bytes(case, what).first_chunk().unwrap())
 }
 
+/// A public key for `what` of case `case`. No secret stands behind it: the
+/// SDK needs none to prepare a transaction.
+fn public_key(case: u32, what: &str) -> [u8; PUBLIC_KEY_LEN] {
+    let mut key = [0; PUBLIC_KEY_LEN];
+    key[..32].copy_from_slice(&bytes(case, what));
+    let end = bytes(case, &format!("{what}, the end"));
+    key[32..].copy_from_slice(&end[..PUBLIC_KEY_LEN - 32]);
+    key
+}
+
 pub fn print(cases: u32) {
     for case in 0..cases {
-        let mut public_key = [0; PUBLIC_KEY_LEN];
-        public_key[..32].copy_from_slice(&bytes(case, "key"));
-        public_key[32..].copy_from_slice(&bytes(case, "key, the end")[..PUBLIC_KEY_LEN - 32]);
-        let member = VectorKey::new(Xmss::new(public_key));
+        let member = VectorKey::new(Xmss::new(public_key(case, "key")));
         let nonce = bytes(case, "nonce");
         let multisig = Address::from(bytes(case, "multisig"));
         let payer = Address::from(bytes(case, "payer"));
@@ -105,5 +114,58 @@ pub fn print(cases: u32) {
     after_zeros[..3].copy_from_slice(&[0; 3]);
     for address in [[0; 32], one, high, after_zeros, [0xff; 32]] {
         println!("base58 {} {}", hex(&address), Address::from(address));
+    }
+}
+
+/// The cases of a migration to another XMSS key.
+pub fn print_migrations(cases: u32) {
+    for case in 0..cases {
+        let account = VectorKey::new(Xmss::new(public_key(case, "migration, key")));
+        let new_key = public_key(case, "migration, new key");
+        let nonce = bytes(case, "migration, nonce");
+        let payer = Address::from(bytes(case, "migration, payer"));
+
+        // The edges first, then anything. A key's last leaf is the one meant
+        // for its migration.
+        let valid_until = match case {
+            0 => 0,
+            1 => u64::MAX - 1,
+            _ => number(case, "migration, valid until").min(u64::MAX - 1),
+        };
+        let leaf = match case {
+            0 => 0,
+            1 | 2 => 255,
+            _ => (number(case, "migration, leaf") % 256) as u32,
+        };
+
+        // The `Migrate`, and in the same transaction the `Initialize` that
+        // brings the key, as Vector's Readme asks: a key the verifier
+        // refuses then fails both, and the account keeps the key it has.
+        let instructions = account.migrate(&payer, &Xmss::new(new_key));
+        let [migrate, initialize] = &instructions[..] else {
+            panic!("an XMSS key takes one Initialize");
+        };
+        let options = Options {
+            after: std::slice::from_ref(initialize),
+            valid_until: Some(valid_until),
+            ..Options::default()
+        };
+        let prepared = prepare(
+            &[account.at(nonce, Leaf(leaf))],
+            &payer,
+            std::slice::from_ref(migrate),
+            &options,
+        )
+        .expect("a transaction Vector's SDK prepares");
+        println!(
+            "migrate {} {} {} {} {valid_until} {leaf} {} {} {}",
+            hex(account.address().as_ref()),
+            hex(&nonce),
+            hex(payer.as_ref()),
+            hex(&new_key),
+            hex(&migrate.data[3..]),
+            hex(&prepared.digest),
+            hex(&prepared.messages[0]),
+        );
     }
 }

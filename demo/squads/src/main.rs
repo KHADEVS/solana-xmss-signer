@@ -4,6 +4,7 @@
 //!     squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]
 //!     squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>
 //!     squads-demo vote-vectors <cases>
+//!     squads-demo migrate-vectors <cases>
 //!
 //! `mainnet dir` holds what `fetch_mainnet.py` wrote: the Squads v4 program
 //! and its config account, as mainnet has them. The verifier is Blueshift's
@@ -543,6 +544,9 @@ fn main() {
     if args.first().map(String::as_str) == Some("vote-vectors") && args.len() == 2 {
         return vectors::print(args[1].parse().expect("a number of cases"));
     }
+    if args.first().map(String::as_str) == Some("migrate-vectors") && args.len() == 2 {
+        return vectors::print_migrations(args[1].parse().expect("a number of cases"));
+    }
     let mut url = None;
     if args.first().map(String::as_str) == Some("--validator") && args.len() > 1 {
         url = Some(args.remove(1));
@@ -552,6 +556,7 @@ fn main() {
         eprintln!("usage: squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]");
         eprintln!("       squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>");
         eprintln!("       squads-demo vote-vectors <cases>");
+        eprintln!("       squads-demo migrate-vectors <cases>");
         process::exit(2);
     }
     let mainnet = Mainnet::read(Path::new(&args[0]));

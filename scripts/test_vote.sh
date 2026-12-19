@@ -17,8 +17,8 @@ mkdir -p "$build"
 
 flags="-std=c99 -O2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror"
 "${CC:-gcc}" $flags -I"$here/core" -I"$here/core/portable" \
-    "$here/core/squads_vote.c" "$here/core/portable/xh_portable.c" "$here/test/vote.c" \
-    -o "$build/vote" || exit 1
+    "$here/core/squads_vote.c" "$here/core/vector_parts.c" "$here/core/portable/xh_portable.c" \
+    "$here/test/vote.c" -o "$build/vote" || exit 1
 
 if [ "$(grep -c '^vote .* 0 [0-9]* [0-9]* [0-9a-f]\{64\} ' "$cases")" = 0 ] ||
     [ "$(grep -c '^vote .* 1 [0-9]* [0-9]* [0-9a-f]\{64\} ' "$cases")" = 0 ]; then

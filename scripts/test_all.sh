@@ -16,6 +16,7 @@ run() {
 run test_native.sh
 run test_harness_fails.sh
 run test_vote.sh
+run test_migrate.sh
 run test_state.sh 600
 run test_state_catches.sh
 run build_tools.sh
