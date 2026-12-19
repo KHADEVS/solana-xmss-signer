@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
 """A session on a real device, over USB: create a key, sign, and time each step.
 
-    device_session.py <tools dir> [--scheme bs04] [--tree 0] [--signatures 5] [--first N]
+    device_session.py <tools dir> [--scheme bs03] [--tree 0] [--votes 2]
+                      [--signatures 3] [--first N]
 
 The person at the device approves each question on its screen. Every
 signature is checked with the C verifier and with the scheme's own crate.
+
+With a Blueshift 0.3 key the session starts with Squads votes. For each one
+it prints what the screens have to say. The person compares them with the
+device, line by line, and signs or cancels. The signature must then be the
+one of Vector's digest for that vote, computed here in code that is first
+checked against the answers of Vector's SDK (test/vote_cases.txt).
+
+The signatures after the votes are of 32 bytes that the screen can only show
+in hex. The app refuses them until "Blind signing" is turned on in its menu:
+the session says so and waits.
 
 The device's seed is not known here, so the key cannot be derived a second
 time on the host as the emulator test does: what is checked is that the
@@ -24,9 +35,14 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import emu_test as model  # noqa: E402  (the vote as Vector hashes it; standard library only)
+
 CLA = 0xE0
 INS_VERSION, INS_KEY, INS_CREATE, INS_LEAF, INS_FIRST = 0x01, 0x10, 0x11, 0x12, 0x13
 INS_START, INS_FINISH, INS_READ = 0x20, 0x21, 0x22
+MODE_VOTE = 2
+SW_DENY, SW_BLIND_OFF = 0x6985, 0x6A93
 SCHEMES = {
     # name: (id on the device, n, P length, salt length)
     "bs03": (0, 23, 18, 21),
@@ -90,16 +106,92 @@ def spread(times):
     return f"median {statistics.median(ms):.1f} ms, {min(ms):.1f} to {max(ms):.1f}"
 
 
+class Timings:
+    def __init__(self):
+        self.searches, self.finishes, self.reads = [], [], []
+        self.length = 0
+
+
+def complete(dev, args, pk, n, leaf, r0, signed, timings):
+    """The host's search, FINISH, READ, and both verifiers. Returns what the
+    search tried."""
+    started = time.perf_counter()
+    _, found = tool(args.tools, "xmsstool", "search", args.scheme, pk[n:].hex(), leaf, signed.hex(), r0.hex(), 0)
+    timings.searches.append(time.perf_counter() - started)
+    c, tried = (int(x) for x in found.split())
+    out, sw, took = dev.call(INS_FINISH, be32(c), patience=120)
+    if sw != 0x9000:
+        raise SystemExit(f"FINISH answered {sw:#06x}")
+    timings.finishes.append(took)
+    (total,) = struct.unpack(">H", out)
+    sig, read_time, k = b"", 0.0, 0
+    while len(sig) < total:
+        part, sw, took = dev.call(INS_READ, p1=k)
+        if sw != 0x9000 or not part:
+            raise SystemExit(f"READ {k} answered {sw:#06x}")
+        sig += part
+        read_time += took
+        k += 1
+    timings.reads.append(read_time)
+    timings.length = len(sig)
+    _, ours = tool(args.tools, "xmsstool", "verify", args.scheme, pk.hex(), signed.hex(), sig.hex(), ok=(0, 1))
+    code, theirs = tool(args.tools, "refgen", "verify", args.scheme, pk.hex(), signed.hex(), sig.hex(), ok=(0, 1))
+    want = f"valid at leaf {leaf}" if args.scheme != "anza03" else "valid"
+    if ours != f"valid at leaf {leaf}" or code != 0 or theirs != want:
+        raise SystemExit(f"FAIL: the signature at leaf {leaf} does not verify: {ours} / {theirs}")
+    print(f"   leaf {leaf}: {tried} salts tried in {timings.searches[-1]:.2f} s, "
+          f"FINISH {1000 * timings.finishes[-1]:.0f} ms, READ {1000 * timings.reads[-1]:.0f} ms, "
+          "verified by both", flush=True)
+
+
+def votes(dev, args, pk, n, plen, timings):
+    """Squads votes: the screens say the vote, and the signature is its digest's."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    model.check_vote_model(os.path.join(here, "..", "test", "vote_cases.txt"), quiet=True)
+    tag = lambda what: hashlib.sha256(b"device session " + what + pk).digest()  # noqa: E731
+    for i in range(args.votes):
+        st = key_status(dev, n, plen)
+        if st["next"] + 1 >= LEAVES and st["status"] != 1:
+            print("   no vote: the key's last leaf is not for a vote")
+            return
+        # A vote per leaf: a run cut short asks for the same one again and
+        # gets the same leaf back.
+        hint = st["next"] - 1 if st["status"] == 1 else st["next"]
+        vote = model.Vote(tag(b"member"), tag(b"nonce" + be32(hint)), tag(b"multisig"),
+                          hint + 1, 255, hint % 2, 400_000_000 + hint)
+        print(f"vote {i + 1} of {args.votes}: the device has to show these screens, and nothing else", flush=True)
+        for line in (
+            "Review: Squads vote",
+            f"Vote: {'Reject' if vote.reject else 'Approve'}",
+            f"Multisig: {model.base58(vote.multisig)}",
+            f"Transaction: #{vote.index}",
+            f"Valid until: slot {vote.valid_until}",
+            f"Leaf: {hint} of {LEAVES}",
+        ):
+            print(f"      {line}")
+        print('   if they do, answer "Sign vote"; if not, "Cancel"', flush=True)
+        out, sw, _ = dev.call(INS_START, vote.wire(), p1=MODE_VOTE, patience=300)
+        if sw == SW_DENY:
+            raise SystemExit("FAIL: cancelled on the device: what did the screens say?")
+        if sw != 0x9000:
+            raise SystemExit(f"START of a vote answered {sw:#06x}")
+        leaf, r0 = struct.unpack(">I", out[:4])[0], out[4:]
+        if leaf != hint:
+            # The leaf before was reserved for something else than this vote.
+            print(f"   the device took leaf {leaf}: its screen said \"Leaf: {leaf} of {LEAVES}\"")
+        complete(dev, args, pk, n, leaf, r0, vote.signed(leaf), timings)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tools")
-    ap.add_argument("--scheme", default="bs04", choices=sorted(SCHEMES))
+    ap.add_argument("--scheme", default="bs03", choices=sorted(SCHEMES))
     ap.add_argument("--tree", type=int, default=0)
-    ap.add_argument("--signatures", type=int, default=5)
+    ap.add_argument("--votes", type=int, default=2)
+    ap.add_argument("--signatures", type=int, default=3)
     ap.add_argument("--first", type=int)
     args = ap.parse_args()
     scheme_id, n, plen, salt_len = SCHEMES[args.scheme]
-    blueshift = args.scheme != "anza03"
 
     dev = Usb()
     out, sw, _ = dev.call(INS_VERSION)
@@ -110,7 +202,7 @@ def main():
     created = False
     st = key_status(dev, n, plen)
     if st is None or (st["scheme"], st["account"], st["tree"]) != (scheme_id, 0, args.tree):
-        print(f"creating a {args.scheme} key (account 0, tree {args.tree}): approve on the device")
+        print(f"creating a {args.scheme} key (account 0, tree {args.tree}): approve on the device", flush=True)
         _, sw, _ = dev.call(INS_CREATE, bytes([scheme_id]) + be32(0) + be32(args.tree), patience=300)
         if sw != 0x9000:
             raise SystemExit(f"CREATE answered {sw:#06x}")
@@ -136,17 +228,22 @@ def main():
         if args.first is None and not created:
             raise SystemExit("this key has no first leaf, and this run did not create it: say --first N")
         first = args.first if args.first is not None else 0
-        print(f"setting the first leaf to {first}: approve on the device")
+        print(f"setting the first leaf to {first}: approve on the device", flush=True)
         _, sw, _ = dev.call(INS_FIRST, be32(first), patience=300)
         if sw != 0x9000:
             raise SystemExit(f"FIRST answered {sw:#06x}")
     elif args.first is not None:
-        print(f"moving the first leaf to {args.first}: approve on the device if it asks")
+        print(f"moving the first leaf to {args.first}: approve on the device if it asks", flush=True)
         _, sw, _ = dev.call(INS_FIRST, be32(args.first), patience=300)
         if sw != 0x9000:
             raise SystemExit(f"FIRST answered {sw:#06x}")
 
-    searches, finishes, reads = [], [], []
+    timings = Timings()
+    if args.votes and args.scheme == "bs03":
+        votes(dev, args, pk, n, plen, timings)
+    elif args.votes:
+        print(f"no vote: a {args.scheme} key is not of the scheme Vector's XMSS verifier checks")
+
     for i in range(args.signatures):
         st = key_status(dev, n, plen)
         # A message per leaf: a run cut short asks for the same one again and
@@ -155,40 +252,23 @@ def main():
         msg = hashlib.sha256(b"device session" + pk + be32(leaf_hint)).digest()
         print(f"signature {i + 1} of {args.signatures}: approve {msg.hex()} on the device", flush=True)
         out, sw, _ = dev.call(INS_START, msg, patience=300)
+        if sw == SW_BLIND_OFF:
+            print('   refused: blind signing is off. On the device, go to "Blind signing" in the '
+                  'app\'s menu and press both buttons: it then says "Enabled".')
+            print("   Then press Enter here.", flush=True)
+            if not sys.stdin.readline():
+                raise SystemExit("no answer: stopped with blind signing off")
+            out, sw, _ = dev.call(INS_START, msg, patience=300)
         if sw != 0x9000:
             raise SystemExit(f"START answered {sw:#06x}")
         leaf, r0 = struct.unpack(">I", out[:4])[0], out[4:]
-        started = time.perf_counter()
-        _, found = tool(args.tools, "xmsstool", "search", args.scheme, pk[n:].hex(), leaf, msg.hex(), r0.hex(), 0)
-        searches.append(time.perf_counter() - started)
-        c, tried = (int(x) for x in found.split())
-        out, sw, took = dev.call(INS_FINISH, be32(c), patience=120)
-        if sw != 0x9000:
-            raise SystemExit(f"FINISH answered {sw:#06x}")
-        finishes.append(took)
-        (total,) = struct.unpack(">H", out)
-        sig, read_time, k = b"", 0.0, 0
-        while len(sig) < total:
-            part, sw, took = dev.call(INS_READ, p1=k)
-            if sw != 0x9000 or not part:
-                raise SystemExit(f"READ {k} answered {sw:#06x}")
-            sig += part
-            read_time += took
-            k += 1
-        reads.append(read_time)
-        _, ours = tool(args.tools, "xmsstool", "verify", args.scheme, pk.hex(), msg.hex(), sig.hex())
-        code, theirs = tool(args.tools, "refgen", "verify", args.scheme, pk.hex(), msg.hex(), sig.hex(), ok=(0, 1))
-        want = f"valid at leaf {leaf}" if blueshift else "valid"
-        if ours != f"valid at leaf {leaf}" or code != 0 or theirs != want:
-            raise SystemExit(f"FAIL: the signature at leaf {leaf} does not verify: {ours} / {theirs}")
-        print(f"   leaf {leaf}: {tried} salts tried in {searches[-1]:.2f} s, FINISH {1000 * finishes[-1]:.0f} ms, "
-              f"READ {1000 * reads[-1]:.0f} ms, verified by both", flush=True)
+        complete(dev, args, pk, n, leaf, r0, msg, timings)
 
-    if finishes:
-        print(f"{len(finishes)} signatures, {len(sig)} bytes each")
-        print(f"   FINISH (salt check, record, chains, path): {spread(finishes)}")
-        print(f"   READ (the signature over USB): {spread(reads)}")
-        print(f"   host search: {spread(searches)}")
+    if timings.finishes:
+        print(f"{len(timings.finishes)} signatures, {timings.length} bytes each")
+        print(f"   FINISH (salt check, record, chains, path): {spread(timings.finishes)}")
+        print(f"   READ (the signature over USB): {spread(timings.reads)}")
+        print(f"   host search: {spread(timings.searches)}")
 
 
 if __name__ == "__main__":

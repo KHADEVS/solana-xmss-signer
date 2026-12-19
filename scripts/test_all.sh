@@ -25,4 +25,5 @@ run test_reference.sh
 run build_app.sh
 run test_emulator.sh
 run test_emulator_catches.sh
+run device_rehearsal.sh
 echo "all tests passed"

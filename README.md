@@ -169,6 +169,7 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_vote.sh` | The device's reading of a Squads vote against Vector's SDK. For 64 votes (`test/vote_cases.txt`, written by `vector-signer` 0.2.0-rc.1 through `demo/squads`), the C code finds the same proposal address, the same digest and the same message to sign from the 114 bytes a host sends, and every one of those bytes reaches the digest. The test fails on each of 15 changed cases. `scripts/vote_cases.sh` makes the cases again with the SDK and compares. |
 | `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. Blind signing is off on a new install: a message and a Vector digest are refused and nothing is asked until the menu turns it on, the votes are signed with it off, and the setting survives a restart and a new key. |
 | `scripts/test_emulator_catches.sh` | The emulator test fails on each of 27 faults planted in the app, 10 of them in the vote and 3 in the blind-signing setting. |
+| `scripts/device_rehearsal.sh` | The session written for a real device (`device_session.py`), run against the emulator through the same USB library, with a script in the person's place. It creates a key, signs two votes only if the screens are the ones the session printed, turns blind signing on when the session asks for it, and approves three messages shown in hex. Every signature verifies with the C verifier and with Blueshift's crate. With another vote expected than the one shown, the vote is cancelled on the device and the session stops. It rehearses the session's code and measures nothing. |
 | `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device shows the vote and its signature approves a proposal through Vector: the funds move. A signature moved to another proposal, changed, replayed or expired is refused, and so is one the user read as a rejection, put in the transaction that approves. Every vote is signed with blind signing off. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
 | `scripts/demo_squads_catches.sh` | That run fails when the device is shown another vote than the one to cast. |
 | `scripts/demo_squads_validator.sh` | The same run on a local validator (Agave 4.3.0) whose feature set is mainnet's, compared with mainnet's before each run. Every transaction is a signed V1 transaction sent over RPC, and one that a program refuses lands in a block as a failure. |
@@ -205,7 +206,7 @@ scripts/   build and test scripts
 scripts/env_check.sh              # what the scripts expect to find
 scripts/test_all.sh --no-device   # the desktop tests: a C compiler, Python, Rust
 scripts/test_all.sh               # and the app in the emulator: the Ledger SDK
-                                  # (BOLOS_SDK), arm-none-eabi-gcc, Speculos
+                                  # (BOLOS_SDK), arm-none-eabi-gcc, Speculos, ledgerblue
 ```
 
 Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_app.sh`,
@@ -213,6 +214,8 @@ Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_
 `sh formal/check.sh` runs the model; it needs Java and takes a few minutes.
 
 `scripts/device_install.sh` and `scripts/device_session.py` are for a session on a real
-Nano S Plus. They have not been run on one yet.
+Nano S Plus: a key, two Squads votes to read on the screen, then signatures of plain messages,
+with the time each step takes. They have not been run on one yet. The session has been rehearsed
+on the emulator (`scripts/device_rehearsal.sh`), which needs `ledgerblue` next to Speculos.
 
 The Keccak permutation in `app/src/xkcp/` is from the eXtended Keccak Code Package (CC0).
