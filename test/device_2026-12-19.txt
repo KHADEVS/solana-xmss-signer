@@ -6,8 +6,9 @@ usbipd-win 5.3.0; ledgerblue 0.1.58, hidapi 0.15.0. The session was run in parts
 with the flags shown. What follows each heading is what the session printed, unchanged;
 our notes are in square brackets. For the hidraw part, hidapi's `hidraw` module was put
 in place of `hid` before ledgerblue loaded. A person answered every question on the
-device; whether the lines of the votes and of the migration were compared with the ones
-printed here was not recorded.
+device. In the first parts, whether the lines of the votes and of the migration were
+compared with the ones printed here was not recorded; in the last three the person
+typed back what the screens showed, without having been given it.
 
 == 13:16  device_session.py <tools> --votes 0 --migrations 0 --signatures 0   (hidapi's libusb backend)
 app version 0.0.1
@@ -104,3 +105,61 @@ signature 1 of 1: approve 04ea06a715d48ba117f277728124bc2160e4fb8bff83930fc2b647
    READ (the signature over USB): median 56.9 ms, 56.9 to 56.9
    host search: median 1.4 ms, 1.4 to 1.4
 [session ended with status 0]
+
+== 14:44  device_session.py <tools> --votes 1 --migrations 0 --signatures 0   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+vote 1 of 1: the device has to show these screens, and nothing else
+      Review: Squads vote
+      Vote: Reject
+      Multisig: 7cQFzLAtVVCCiGWc3U71XtSiYaPBGhvgp5JpCsYQgFEb
+      Transaction: #8
+      Valid until: slot 400000007
+      Leaf: 7 of 256
+   if they do, answer "Sign vote"; if not, "Cancel"
+   leaf 7: 257 salts tried in 0.00 s, FINISH 151 ms, READ 55 ms, verified by both
+1 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 151.1 ms, 151.1 to 151.1
+   READ (the signature over USB): median 55.4 ms, 55.4 to 55.4
+   host search: median 1.7 ms, 1.7 to 1.7
+[session ended with status 0]
+[Typed back by the person, who had not been given the lines: "reject", multisig "7cQF ... QgFEb", transaction 8, slot "40000007" (typed roughly, by the person's own word: a zero short), leaf "7 of 256".]
+
+== 14:45  device_session.py <tools> --votes 1 --migrations 0 --signatures 0   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+vote 1 of 1: the device has to show these screens, and nothing else
+      Review: Squads vote
+      Vote: Approve
+      Multisig: 7cQFzLAtVVCCiGWc3U71XtSiYaPBGhvgp5JpCsYQgFEb
+      Transaction: #9
+      Valid until: slot 400000008
+      Leaf: 8 of 256
+   if they do, answer "Sign vote"; if not, "Cancel"
+   leaf 8: 131 salts tried in 0.00 s, FINISH 153 ms, READ 56 ms, verified by both
+1 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 152.8 ms, 152.8 to 152.8
+   READ (the signature over USB): median 55.8 ms, 55.8 to 55.8
+   host search: median 1.4 ms, 1.4 to 1.4
+[session ended with status 0]
+[Typed back: "approve", multisig "the same as before", transaction 9, slot 400000008, leaf "8 of 256".]
+
+== 14:47  device_session.py <tools> --votes 0 --migrations 1 --signatures 0   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+the next key: the device works out the public key of tree 1, a leaf at a time
+   97fdf0126581bc3f1e2e59b9366cf29f68dd835d57a6f118b2533c395ec5748bc3fd0735ebee7b16c5  (57.1 s)
+migration 1 of 1: the device has to show these screens, and nothing else
+      Review: Key migration
+      Account: CFhRzwESJaHagg97vbYWLHUJ1byR5zaMnYApUU36Q1yg
+      New key: This device, tree 1
+      Valid until: slot 400000009
+      Leaf: 9 of 256
+   if they do, answer "Sign migration"; if not, "Cancel"
+   leaf 9: 17 salts tried in 0.00 s, FINISH 152 ms, READ 56 ms, verified by both
+1 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 151.7 ms, 151.7 to 151.7
+   READ (the signature over USB): median 55.7 ms, 55.7 to 55.7
+   host search: median 1.1 ms, 1.1 to 1.1
+[session ended with status 0]
+[Typed back: account "CFhR ... Q1yg", new key "this device, tree 1", slot "4000000009" (a zero too many), leaf "9 of 256".]

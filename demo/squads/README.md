@@ -281,8 +281,9 @@ the screen.
 - **A real device.** This demonstration drives the app in Speculos, where `device.py` reads the
   screens. On a Nano S Plus the app has signed two votes and a migration of the same form, built
   by `scripts/device_session.py` and sent to no chain, with a person answering on the device: a
-  signature takes about 150 ms there once approved (the main README has the run). That the
-  person compared each line with what was to be signed was not recorded.
+  signature takes about 150 ms there once approved (the main README has the run). For two more
+  votes and a migration the person typed back what the device showed, without having been
+  given it: the lines were the ones signed, but for a zero miscounted in the slot, twice.
 - **What the transaction voted on does.** The screen says approve or reject, the multisig, the
   transaction's number and the last slot. It does not say that #1 pays 1 SOL, or to whom: that
   is an account on chain, which the device does not see, and the person has to read it

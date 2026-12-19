@@ -217,20 +217,27 @@ for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draf
 
 On 2026-12-19 the session (`scripts/device_session.py`) ran on a Nano S Plus, firmware 1.7.0,
 with the app built from this tree and installed with `scripts/device_install.sh`. A person
-answered each question on the device; whether each line of a vote or of the migration was
-compared with the one the session printed was not recorded. `test/device_2026-12-19.txt` is
-what the session printed.
+answered each question on the device. `test/device_2026-12-19.txt` is what the session
+printed, with our notes.
 
 | Step | On the device |
 |---|---|
 | A key: 256 leaves and the tree above them | 57.5 s; a leaf takes 220 ms (median) |
-| A Squads vote or a migration, once approved | FINISH in 148 ms (median of 3), the 1,037 bytes read in 54 ms |
-| The next key, before a migration | 56.7 s |
+| A Squads vote or a migration, once approved | FINISH in 148 to 153 ms (6 signatures), the 1,037 bytes read in 54 to 56 ms |
+| The next key, before a migration | 56.7 s and 57.1 s, the same key both times |
 | A message signed blind, once approved | FINISH in 150 to 152 ms (4 signatures), read in 55 to 57 ms |
 
-Two votes, a migration and four messages were signed at leaves 0 to 6, and every signature
-verifies with the C verifier and with Blueshift's crate. The votes and the migration were signed
-with "Blind signing" on Disabled; a plain message was refused then (0x6A93).
+Four votes, two migrations and four messages were signed at leaves 0 to 9, and every signature
+verifies with the C verifier and with Blueshift's crate. The votes and the migrations were
+signed with "Blind signing" on Disabled; a plain message was refused then (0x6A93).
+
+**What a person read.** For the first two votes and the first migration, nothing records that
+the lines were compared with the ones the session printed. For the other two votes and the
+second migration the person typed back what the screens showed, without having been given it.
+The vote, the first and last characters of the multisig or of the account, the transaction's
+number, the new key and the leaf were the ones signed, all three times. The slot was typed
+back right once; the other two times a zero was missing or added (`40000007` for 400000007,
+`4000000009` for 400000009).
 
 **Two answers were lost, and we do not know why.** Twice, after a plain message was approved on
 the device, the answer never reached the host, and from then on no answer came for any command.
@@ -252,6 +259,8 @@ emulator has not shown it.
 ## Not done yet
 
 - The cause of the two answers lost on the device (above).
+- The last slot shown with its digits in groups: on the device a person miscounted its zeros
+  in two readings of three.
 - On a real device: flash wear, and power actually cut during a signature.
 - A readable display of anything but a Squads vote and a migration to the device's next key:
   other Squads instructions, a transfer, a migration to another device or scheme.
