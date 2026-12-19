@@ -13,6 +13,12 @@ the emulated device, signs with it the way a host would, and checks:
     byte for byte the signature its signer makes for the same seed, leaf and
     message (and salt, where the reference takes one);
   - the screen shows the message that gets signed, and the leaf it takes;
+  - a Squads vote (Blueshift 0.3, the scheme of the vector-xmss verifier) is
+    signed as the digest Vector gives its transaction, computed here on its
+    own and checked first against the answers of Vector's SDK
+    (test/vote_cases.txt); the screen says which vote, in which multisig, on
+    which transaction, until which slot; a vote that never expires, a vote at
+    the key's last leaf and a vote with a key of another scheme are refused;
   - the leaf record behaves: same message, same leaf and same signature; a
     second salt, a refused salt and a counter out of bound are turned down;
     a refusal on screen spends nothing; a start only moves up; a restart
@@ -46,8 +52,10 @@ SW = {
     0x9000: "OK", 0x6901: "BUSY", 0x6985: "DENY", 0x6986: "BAD_STATE", 0x6A80: "NOT_ACCEPTED",
     0x6A84: "OUT_OF_BOUND", 0x6A88: "NO_KEY", 0x6A89: "NO_START", 0x6A8A: "RECORD_LOST",
     0x6A8B: "EXHAUSTED", 0x6A8C: "NOT_RESERVED", 0x6A8D: "OTHER_SALT", 0x6A8E: "BAD_LEAF",
-    0x6A8F: "NOT_APPROVED",
+    0x6A8F: "NOT_APPROVED", 0x6A90: "NO_EXPIRY", 0x6A91: "OTHER_SCHEME", 0x6A92: "LAST_LEAF",
+    0x6700: "BAD_LEN", 0x6A86: "BAD_DATA", 0x6B00: "BAD_P1",
 }
+MODE_VOTE = 2
 SCHEMES = {
     # name: (id on the device, n, P length, salt length, max trials, name on screen)
     "bs03": (0, 23, 18, 21, 4096, "Blueshift 0.3"),
@@ -84,6 +92,127 @@ def device_secret(scheme_id, account, tree):
     return hashlib.sha256(
         b"xmss-signer/seed/v1" + node[:32] + bytes([scheme_id]) + be32(tree)
     ).digest()
+
+
+# ---- a Squads vote, as Vector hashes its transaction -----------------------
+#
+# Written apart from core/squads_vote.c, and in another way: the whole
+# instructions sysvar is built, then what the digest leaves out is cut from
+# it. main() checks it against the answers of Vector's SDK before it is used
+# to judge the device.
+
+B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def base58(raw):
+    n, text = int.from_bytes(raw, "big"), ""
+    while n:
+        n, digit = divmod(n, 58)
+        text = B58[digit] + text
+    return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + text
+
+
+def address(text):
+    n = 0
+    for char in text:
+        n = n * 58 + B58.index(char)
+    return n.to_bytes(32, "big")
+
+
+VECTOR = address("vectorcLBXJ2TuoKuUygkEi6FWqvBnbHDEDWoYamfjV")
+XMSS_VERIFIER = address("xmssJw63Hfa9EfEjaWf4ukGsBp2XNRYoMeyxQb1HmFt")
+SQUADS = address("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf")
+INSTRUCTIONS_SYSVAR = address("Sysvar1nstructions1111111111111111111111111")
+VOTE_SIGNATURE_LEN = 1037
+NEVER = (1 << 64) - 1
+
+
+class Vote:
+    def __init__(self, member, nonce, multisig, index, bump, reject, valid_until):
+        self.member, self.nonce, self.multisig = member, nonce, multisig
+        self.index, self.bump, self.reject, self.valid_until = index, bump, reject, valid_until
+
+    def wire(self):
+        """As a host sends it to the device."""
+        return (self.member + self.nonce + self.multisig + struct.pack(">Q", self.index)
+                + bytes([self.bump, self.reject]) + struct.pack(">Q", self.valid_until))
+
+    def but(self, **changes):
+        """The same vote with something else in it."""
+        other = Vote(self.member, self.nonce, self.multisig, self.index, self.bump, self.reject,
+                     self.valid_until)
+        other.__dict__.update(changes)
+        return other
+
+    def proposal(self):
+        """Squads' address for the proposal of transaction `index`."""
+        return hashlib.sha256(
+            b"multisig" + self.multisig + b"transaction" + struct.pack("<Q", self.index)
+            + b"proposal" + bytes([self.bump]) + SQUADS + b"ProgramDerivedAddress"
+        ).digest()
+
+    def digest(self, leaf):
+        """Vector's digest of the transaction that casts it with a signature at `leaf`."""
+        def instruction(accounts, program, data):
+            metas = b"".join(bytes([flags]) + key for flags, key in accounts)
+            return struct.pack("<H", len(accounts)) + metas + program + struct.pack("<H", len(data)) + data
+
+        writable = 2
+        name = "proposal_reject" if self.reject else "proposal_approve"
+        vote = hashlib.sha256(b"global:" + name.encode()).digest()[:8] + b"\0"  # no memo
+        # One update, of the whole state: the lowest leaf that may sign next.
+        head = bytes([1]) + struct.pack("<HHI", 0, 4, leaf + 1)
+        verify = instruction([(writable, self.member), (0, bytes(32))], XMSS_VERIFIER,
+                             head + bytes(VOTE_SIGNATURE_LEN))
+        advance = instruction([(writable, self.member), (0, INSTRUCTIONS_SYSVAR)], VECTOR,
+                              bytes([0]) + struct.pack("<Q", self.valid_until))
+        passthrough = instruction(
+            [(0, INSTRUCTIONS_SYSVAR), (writable, self.member), (0, SQUADS), (0, self.multisig),
+             (writable, self.member), (writable, self.proposal())],
+            VECTOR,
+            # Passthrough, one signer, as its vector account, one instruction:
+            # three accounts, one signs, the second; then its data.
+            bytes([1, 1, 0, 1, 3, 1, 1]) + struct.pack("<H", len(vote)) + vote,
+        )
+        instructions = [verify, advance, passthrough]
+        starts, at = [], 2 + 2 * len(instructions)
+        for one in instructions:
+            starts.append(at)
+            at += len(one)
+        sysvar = (struct.pack("<H", len(instructions)) + b"".join(struct.pack("<H", s) for s in starts)
+                  + b"".join(instructions) + struct.pack("<H", 1))  # the Advance is the one running
+        # Not hashed: the Verify's second address, which is the digest, and its signature.
+        digest_at = starts[0] + 2 + 33 + 1
+        signature_at = starts[1] - VOTE_SIGNATURE_LEN
+        hashed = sysvar[:digest_at] + sysvar[digest_at + 32 : signature_at] + sysvar[starts[1] :]
+        return hashlib.sha256(hashlib.sha256(hashed).digest() + self.nonce).digest()
+
+    def signed(self, leaf):
+        """What the XMSS key signs."""
+        return hashlib.sha256(b"vector:" + self.digest(leaf)).digest()
+
+
+def check_vote_model(cases, quiet=False):
+    """The model above gives what Vector's SDK gave."""
+    votes = 0
+    with open(cases, encoding="ascii") as lines:
+        for line in lines:
+            words = line.split()
+            if words[0] == "base58":
+                check(base58(bytes.fromhex(words[1])) == words[2], f"base58 of {words[1]}")
+                check(address(words[2]) == bytes.fromhex(words[1]), f"the address {words[2]}")
+                continue
+            member, nonce, multisig = (bytes.fromhex(w) for w in words[1:4])
+            index, bump, reject, valid_until, leaf = (int(w) for w in words[4:9])
+            vote = Vote(member, nonce, multisig, index, bump, reject, valid_until)
+            check(vote.proposal().hex() == words[9], f"the model's proposal, case {votes}")
+            check(vote.digest(leaf).hex() == words[10], f"the model's digest, case {votes}")
+            check(vote.signed(leaf).hex() == words[11], f"the model's message, case {votes}")
+            check(base58(multisig) == words[12], f"the model's base58, case {votes}")
+            votes += 1
+    check(votes >= 16, "too few cases to trust the model")
+    if not quiet:
+        print(f"the vote model gives the digests of Vector's SDK ({votes} cases)")
 
 
 # ---- the emulator ---------------------------------------------------------
@@ -192,12 +321,12 @@ class Emulator:
             time.sleep(0.1)
         raise SystemExit(f"the screen never showed {text!r}: {lines}")
 
-    def answer(self, first_text, approve=True):
+    def answer(self, first_text, approve=True, yes="Approve", no="Reject"):
         """Walk the question on screen to its end and answer it. Returns every
         screen passed on the way."""
         self.wait_text(first_text)
         screens = [self.screen()]
-        goal = "Approve" if approve else "Reject"
+        goal = yes if approve else no
         for _ in range(40):
             if goal in screens[-1]:
                 self.press("both")
@@ -300,6 +429,132 @@ def finish(emu, c):
         k += 1
     check(len(sig) == total, "signature length")
     return sig
+
+
+def answer_vote(emu, approve=True):
+    """A vote's question ends with its own two answers: "Approve" and
+    "Reject" are what the vote itself may say."""
+    return emu.answer("Review", approve=approve, yes="Sign vote", no="Cancel")
+
+
+def vote_shown(screens, vote, leaf):
+    """Whether the screens said this vote, and nothing else. A long value
+    wraps where it has a space, and the space is then not on screen."""
+    def said(title):
+        return shown(screens, title).replace(" ", "")
+
+    return (
+        said("Vote") == ("Reject" if vote.reject else "Approve")
+        and said("Multisig") == base58(vote.multisig)
+        and said("Transaction") == f"#{vote.index}"
+        and said("Valid until") == f"slot{vote.valid_until}"
+        and said("Leaf") == f"{leaf}of{LEAVES}"
+    )
+
+
+def sign_vote(emu, tools, name, pk, vote, expect_leaf, seen=None):
+    """START as a vote on screen, the host's search, FINISH, READ."""
+    _, n, plen, salt_len, _, _ = SCHEMES[name]
+    emu.send(INS_START, vote.wire(), p1=MODE_VOTE)
+    screens = answer_vote(emu)
+    if seen is not None:
+        seen.extend(screens)
+    data, sw = emu.recv()
+    check(sw == "OK" and len(data) == 4 + salt_len, f"START of a vote answered {sw}")
+    leaf, r0 = struct.unpack(">I", data[:4])[0], data[4:]
+    check(leaf == expect_leaf, f"vote at leaf {leaf}, expected {expect_leaf}")
+    check(vote_shown(screens, vote, leaf), f"the screen did not show the vote being signed: {screens}")
+    signed = vote.signed(leaf)
+    c, _ = tools.search(name, pk[n:], leaf, signed, r0)
+    return leaf, c, r0, finish(emu, c), signed
+
+
+def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
+    """Squads votes, from the key's next leaf on: three leaves are spent."""
+    _, n, plen, _, _, _ = SCHEMES[name]
+    first = key_status(emu, n, plen)["next"]
+    tag = lambda what: hashlib.sha256(b"emu vote " + what + name.encode()).digest()  # noqa: E731
+    vote = Vote(tag(b"member"), tag(b"nonce"), tag(b"multisig"), 7, 254, 0, 483_167_395)
+
+    if name != "bs03":
+        # The transaction names the verifier of one scheme.
+        answer, sw = emu.call(INS_START, vote.wire(), p1=MODE_VOTE)
+        check(sw == "OTHER_SCHEME" and not answer, f"a vote with a {name} key answered {sw}")
+        check(key_status(emu, n, plen)["next"] == first, "a vote refused for its scheme spent a leaf")
+        print("   a Squads vote is refused: the transaction names another scheme's verifier")
+        return
+
+    # What is not a vote the device signs: nothing is asked, nothing is spent.
+    for what, data, want in (
+        ("a short vote", vote.wire()[:-1], "BAD_LEN"),
+        ("a long vote", vote.wire() + b"\0", "BAD_LEN"),
+        ("a vote that is neither", vote.but(reject=2).wire(), "BAD_DATA"),
+        ("a vote that never expires", vote.but(valid_until=NEVER).wire(), "NO_EXPIRY"),
+    ):
+        answer, sw = emu.call(INS_START, data, p1=MODE_VOTE)
+        check(sw == want and not answer, f"{what} answered {sw}")
+    _, sw = emu.call(INS_START, bytes(32), p1=3)
+    check(sw == "BAD_P1", f"a fourth way to sign answered {sw}")
+    check(key_status(emu, n, plen)["next"] == first, "a refused vote spent a leaf")
+
+    # Refused on screen: nothing spent, nothing to finish.
+    emu.send(INS_START, vote.wire(), p1=MODE_VOTE)
+    screens = answer_vote(emu, approve=False)
+    check(vote_shown(screens, vote, first), f"the screen of a vote to refuse: {screens}")
+    _, sw = emu.recv()
+    check(sw == "DENY", f"a vote refused on screen answered {sw}")
+    check(key_status(emu, n, plen)["next"] == first, "a vote refused on screen spent a leaf")
+    _, sw = emu.call(INS_FINISH, be32(0))
+    check(sw == "NOT_APPROVED", f"FINISH after a refused vote answered {sw}")
+
+    # An approval.
+    leaf, c, r0, sig, signed = sign_vote(emu, tools, name, pk, vote, first)
+    valid = f"valid at leaf {leaf}"
+    check(tools.verify(name, pk, signed, sig) == valid, "the C verifier refuses the vote's signature")
+    check(ref_valid(signed, sig, leaf), f"{source} refuses the vote's signature")
+    check(sig.hex() == ref_sign(signed, sig, leaf), f"not the signature {source} makes for the vote")
+    # It is this vote's and no other's: anything else on screen is another message.
+    others = {
+        "a rejection": vote.but(reject=1),
+        "the next transaction": vote.but(index=vote.index + 1),
+        "another multisig": vote.but(multisig=tag(b"another multisig")),
+        "a later last slot": vote.but(valid_until=vote.valid_until + 1),
+        "another member": vote.but(member=tag(b"another member")),
+        "another nonce": vote.but(nonce=tag(b"another nonce")),
+        "another bump": vote.but(bump=vote.bump - 1),
+    }
+    for what, other in others.items():
+        check(tools.verify(name, pk, other.signed(leaf), sig) is None,
+              f"the vote's signature holds for {what}")
+    check(tools.verify(name, pk, vote.digest(leaf), sig) is None,
+          "the vote's signature holds for the bare digest")
+
+    # The same vote again: its leaf, its salt base, its signature.
+    again = sign_vote(emu, tools, name, pk, vote, first)
+    check(again == (leaf, c, r0, sig, signed), "the same vote gave another answer")
+
+    # A rejection of another transaction takes the next leaf.
+    reject = vote.but(reject=1, index=8)
+    leaf2, _, _, sig2, signed2 = sign_vote(emu, tools, name, pk, reject, first + 1)
+    check(tools.verify(name, pk, signed2, sig2) == f"valid at leaf {leaf2}", "the rejection's signature")
+    check(ref_valid(signed2, sig2, leaf2), f"{source} refuses the rejection's signature")
+    check(tools.verify(name, pk, vote.but(index=8).signed(leaf2), sig2) is None,
+          "a rejection's signature holds for an approval")
+    # The first vote asked after another: it is a new message, at a new leaf.
+    emu.send(INS_START, vote.wire(), p1=MODE_VOTE)
+    screens = answer_vote(emu, approve=False)
+    check(vote_shown(screens, vote, first + 2), "a vote asked again later shows its old leaf")
+    _, sw = emu.recv()
+    check(sw == "DENY", "the vote asked again, refused")
+
+    # The largest numbers, and an address made of zeros.
+    wide = Vote(tag(b"member"), tag(b"nonce 2"), bytes(32), NEVER, 0, 1, NEVER - 1)
+    leaf3, _, _, sig3, signed3 = sign_vote(emu, tools, name, pk, wide, first + 2)
+    check(tools.verify(name, pk, signed3, sig3) == f"valid at leaf {leaf3}", "the widest vote's signature")
+    check(key_status(emu, n, plen)["next"] == first + 3, "three votes did not take three leaves")
+    print(f"   Squads votes signed at leaves {first} to {first + 2}: the screen says the vote, the "
+          "multisig, the transaction and the last slot; the signature is the one of Vector's digest "
+          "for that vote and of no other")
 
 
 def run_scheme(elf, tools, work, name, first_run):
@@ -457,6 +712,8 @@ def run_scheme(elf, tools, work, name, first_run):
         check(sig_v.hex() == ref_sign(signed_v, sig_v, 1), f"not the Vector signature {source} makes")
         print("   Vector digest signed at leaf 1; a refusal on screen spent no leaf")
 
+        run_votes(emu, tools, name, pk, ref_valid, ref_sign, source)
+
         # The start moves up, never down.
         emu.send(INS_FIRST, be32(200))
         screens = emu.answer("Set the")
@@ -509,6 +766,12 @@ def run_scheme(elf, tools, work, name, first_run):
         emu.answer("Set the")
         _, sw = emu.recv()
         check(sw == "OK", "FIRST 255")
+        if name == "bs03":
+            # The last leaf is the key's way out of its account: no vote takes it.
+            last = Vote(bytes(32), bytes(32), bytes(32), 1, 255, 0, 1)
+            answer, sw = emu.call(INS_START, last.wire(), p1=MODE_VOTE)
+            check(sw == "LAST_LEAF" and not answer, f"a vote at the last leaf answered {sw}")
+            check(key_status(emu, n, plen)["next"] == LEAVES - 1, "a vote refused at the last leaf spent it")
         m5 = hashlib.sha256(b"emu message 5 " + name.encode()).digest()
         leaf, _, _, sig5, _, _ = sign(emu, tools, name, pk, m5, expect_leaf=LEAVES - 1)
         check(tools.verify(name, pk, m5, sig5) == f"valid at leaf {LEAVES - 1}", "the last leaf")
@@ -519,6 +782,9 @@ def run_scheme(elf, tools, work, name, first_run):
         check(ok, "the reference refuses the signature at the last leaf")
         _, sw = emu.call(INS_START, m4)
         check(sw == "EXHAUSTED", f"START on a spent key answered {sw}")
+        if name == "bs03":
+            _, sw = emu.call(INS_START, last.wire(), p1=MODE_VOTE)
+            check(sw == "EXHAUSTED", f"a vote on a spent key answered {sw}")
         print("   last leaf signed; after it the key refuses to start")
     finally:
         emu.stop()
@@ -531,6 +797,8 @@ def main():
     for stale in os.listdir(work):
         os.remove(os.path.join(work, stale))
     tools = Tools(tools_dir)
+    here = os.path.dirname(os.path.abspath(__file__))
+    check_vote_model(os.path.join(here, "..", "test", "vote_cases.txt"))
     for i, name in enumerate(names):
         run_scheme(elf, tools, work, name, first_run=(i == 0))
     print(f"{checks} checks, 0 failures")

@@ -55,13 +55,19 @@ pub fn transaction(multisig: &Address, index: u64) -> Address {
 }
 
 pub fn proposal(multisig: &Address, index: u64) -> Address {
-    pda(&[
+    proposal_and_bump(multisig, index).0
+}
+
+/// The proposal's address, and the bump that makes it one.
+pub fn proposal_and_bump(multisig: &Address, index: u64) -> (Address, u8) {
+    let seeds: [&[u8]; 5] = [
         b"multisig",
         multisig.as_ref(),
         b"transaction",
         &index.to_le_bytes(),
         b"proposal",
-    ])
+    ];
+    Address::find_program_address(&seeds, &ID)
 }
 
 /// `multisig_create_v2`: an autonomous multisig (no config authority), with

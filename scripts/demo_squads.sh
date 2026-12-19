@@ -39,7 +39,7 @@ nice -n 10 cargo build --release --locked --quiet \
 work="$build/emu-demo"
 rm -rf "$work"
 mkdir -p "$work"
-# DEMO_PLANT=bare plants a fault: see demo_squads_catches.sh.
+# DEMO_PLANT=other plants a fault: see demo_squads_catches.sh.
 plant=()
 [ -n "${DEMO_PLANT:-}" ] && plant=(--plant "$DEMO_PLANT")
 "$CARGO_TARGET_DIR/release/squads-demo" "$mainnet" "$verifier" \

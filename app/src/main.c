@@ -32,6 +32,14 @@
  *               where the key stands changes nothing, and is not asked about.
  *   INS 0x20  START    32 bytes; P1 = 0 a message, 1 a Vector digest  [approved on screen]
  *                                                    -> leaf BE32 | R0
+ *             START    P1 = 2 a Squads vote cast through Vector       [approved on screen]
+ *               member | nonce | multisig | transaction BE64 | bump |
+ *               0 approve, 1 reject | last slot BE64  -> leaf BE32 | R0
+ *               The device builds the vote's transaction and hashes it
+ *               itself (../core/squads_vote.h), so the screen says what is
+ *               signed: which vote, in which multisig, on which transaction,
+ *               until which slot. A vote that never expires is refused, and
+ *               so is one at the key's last leaf.
  *   INS 0x21  FINISH   c BE32                        -> signature length BE16
  *   INS 0x22  READ     P1 = chunk k                  -> bytes 250 k .. of the signature
  *               leaf BE32 | salt | elements | path: complete, as the verifier takes it.
@@ -53,6 +61,7 @@
 #include "parser.h"
 #include "glyphs.h"
 
+#include "squads_vote.h"
 #include "xmss_core.h"
 #include "xmss_profiles.h"
 #include "xmss_signer.h"
@@ -84,6 +93,9 @@
 #define SW_OTHER_SALT   0x6A8D
 #define SW_BAD_LEAF     0x6A8E
 #define SW_NOT_APPROVED 0x6A8F
+#define SW_NO_EXPIRY    0x6A90
+#define SW_OTHER_SCHEME 0x6A91
+#define SW_LAST_LEAF    0x6A92
 #define SW_BAD_P1       0x6B00
 #define SW_BAD_INS      0x6D00
 #define SW_BAD_CLA      0x6E00
@@ -100,6 +112,7 @@
 
 #define MODE_MESSAGE 0
 #define MODE_VECTOR  1
+#define MODE_VOTE    2
 /* What a key that signs 32 bytes signs for a Vector digest: SHA-256 of this, then the digest. */
 static const char VECTOR_PREFIX[] = "vector:";
 
@@ -357,10 +370,15 @@ static void menu(void)
     ux_flow_init(0, ux_main_flow, NULL);
 }
 
+#define FIELDS 5
 static char g_action[2][16];
-static char g_title[2][16];
-static char g_text[2][2 * XS_MSG_LEN + 1];
+static char g_title[FIELDS][16];
+static char g_text[FIELDS][2 * XS_MSG_LEN + 1];
 static void (*g_done)(bool approved);
+
+_Static_assert(sizeof(g_text[0]) >= SV_BASE58_LEN, "an address fits a field");
+_Static_assert(sizeof(g_text[0]) >= 5 + SV_DECIMAL_LEN, "a slot fits a field");
+_Static_assert(XS_MSG_LEN == SV_DIGEST_LEN, "a key signs a digest");
 
 static void choice(bool approved)
 {
@@ -389,6 +407,30 @@ static int ask(void (*done)(bool approved))
 {
     g_done = done;
     ux_flow_init(0, ux_confirm_flow, NULL);
+    return 0;
+}
+
+/* A vote has more to say, and its own two answers: "Approve" and "Reject"
+ * are what the vote itself may be. */
+UX_STEP_NOCB(ux_third_step, bnnn_paging, {.title = g_title[2], .text = g_text[2]});
+UX_STEP_NOCB(ux_fourth_step, bnnn_paging, {.title = g_title[3], .text = g_text[3]});
+UX_STEP_NOCB(ux_fifth_step, bnnn_paging, {.title = g_title[4], .text = g_text[4]});
+UX_STEP_CB(ux_sign_step, pb, choice(true), {&C_icon_validate_14, "Sign vote"});
+UX_STEP_CB(ux_cancel_step, pb, choice(false), {&C_icon_crossmark, "Cancel"});
+UX_FLOW(ux_vote_flow,
+        &ux_review_step,
+        &ux_first_step,
+        &ux_second_step,
+        &ux_third_step,
+        &ux_fourth_step,
+        &ux_fifth_step,
+        &ux_sign_step,
+        &ux_cancel_step);
+
+static int ask_vote(void (*done)(bool approved))
+{
+    g_done = done;
+    ux_flow_init(0, ux_vote_flow, NULL);
     return 0;
 }
 
@@ -606,11 +648,21 @@ static int first(uint32_t leaf)
 
 /* ---- signing ----------------------------------------------------------- */
 
+/* The leaf the record gives `msg`: the one reserved for it, or the next. */
+static uint32_t leaf_for(const xs_record_t *record, const uint8_t msg[XS_MSG_LEN])
+{
+    if (record->status != XS_IDLE && memcmp(record->msg, msg, XS_MSG_LEN) == 0) {
+        return record->next_leaf - 1;
+    }
+    return record->next_leaf;
+}
+
 static void start_approved(bool approved)
 {
     key_info_t info;
     uint8_t secret[32];
     xs_key_t key;
+    xs_record_t record;
     uint8_t out[4 + XMSS_MAX_SALT];
     uint32_t leaf = 0;
     int result;
@@ -623,6 +675,13 @@ static void start_approved(bool approved)
     }
     if (!key_open(&info, secret, &key)) {
         io_send_sw(SW_NO_KEY);
+        return;
+    }
+    /* Only at the leaf the screen showed. A vote names its leaf in what is
+     * signed, so at another leaf its signature would be of no use. */
+    if (xs_load(&key, &record) == XS_OK && leaf_for(&record, g.asked_msg) != g.asked_leaf) {
+        explicit_bzero(secret, sizeof(secret));
+        io_send_sw(SW_BAD_STATE);
         return;
     }
     /* The leaf is reserved for this message, in flash, before R0 is known to anyone. */
@@ -671,6 +730,7 @@ static int start(uint8_t mode, const uint8_t *data)
     } else {
         leaf = record.next_leaf;
     }
+    g.asked_leaf = leaf;
     strlcpy(g_action[0], "Sign with", sizeof(g_action[0]));
     strlcpy(g_action[1], "XMSS key", sizeof(g_action[1]));
     strlcpy(g_title[0], mode == MODE_VECTOR ? "Vector digest" : "Message", sizeof(g_title[0]));
@@ -679,6 +739,80 @@ static int start(uint8_t mode, const uint8_t *data)
     snprintf(g_text[1], sizeof(g_text[1]), "%u of %u", (unsigned) leaf,
              (unsigned) (1u << key.p->height));
     return ask(start_approved);
+}
+
+/* A Squads vote: the device builds what it signs from what the vote is. */
+static int start_vote(const uint8_t *data, size_t len)
+{
+    key_info_t info;
+    uint8_t secret[32];
+    xs_key_t key;
+    xs_record_t record;
+    sv_vote_t vote;
+    uint8_t digest[SV_DIGEST_LEN];
+    uint32_t leaf;
+    int state;
+
+    if (!key_open(&info, secret, &key)) {
+        return io_send_sw(SW_NO_KEY);
+    }
+    explicit_bzero(secret, sizeof(secret));
+    /* The transaction names one verifier and the length of its signatures:
+     * a key of another scheme cannot cast it. */
+    if (info.scheme != SCHEME_BLUESHIFT_03 || xmss_sig_len(key.p) != SV_SIGNATURE_LEN) {
+        return io_send_sw(SW_OTHER_SCHEME);
+    }
+    switch (sv_read(data, len, &vote)) {
+        case SV_OK:
+            break;
+        case SV_NO_EXPIRY:
+            return io_send_sw(SW_NO_EXPIRY);
+        default:
+            return io_send_sw(SW_BAD_DATA);
+    }
+    state = xs_load(&key, &record);
+    if (state != XS_OK) {
+        return io_send_sw(sw_of(state));
+    }
+    /* The transaction names the leaf that signs it, so the same vote is
+     * another message at each leaf. Asked again, it is the message its leaf
+     * was reserved for; anything else takes the next leaf. */
+    leaf = record.next_leaf;
+    if (record.status != XS_IDLE) {
+        sv_digest(&vote, record.next_leaf - 1, digest);
+        sv_signed(digest, g.asked_msg);
+        leaf = leaf_for(&record, g.asked_msg);
+    }
+    if (leaf == record.next_leaf) {
+        if (leaf >= ((uint32_t) 1 << key.p->height)) {
+            return io_send_sw(SW_EXHAUSTED);
+        }
+        /* The last leaf is the key's way out: Vector's Migrate to another
+         * key. A vote signed with it would leave the account no leaf to
+         * leave with. */
+        if (leaf + 1 == ((uint32_t) 1 << key.p->height)) {
+            return io_send_sw(SW_LAST_LEAF);
+        }
+        sv_digest(&vote, leaf, digest);
+        sv_signed(digest, g.asked_msg);
+    }
+    g.asked_leaf = leaf;
+    strlcpy(g_action[0], "Review", sizeof(g_action[0]));
+    strlcpy(g_action[1], "Squads vote", sizeof(g_action[1]));
+    strlcpy(g_title[0], "Vote", sizeof(g_title[0]));
+    strlcpy(g_text[0], vote.reject ? "Reject" : "Approve", sizeof(g_text[0]));
+    strlcpy(g_title[1], "Multisig", sizeof(g_title[1]));
+    sv_base58(vote.multisig, g_text[1]);
+    strlcpy(g_title[2], "Transaction", sizeof(g_title[2]));
+    g_text[2][0] = '#';
+    sv_decimal(vote.index, g_text[2] + 1);
+    strlcpy(g_title[3], "Valid until", sizeof(g_title[3]));
+    strlcpy(g_text[3], "slot ", sizeof(g_text[3]));
+    sv_decimal(vote.valid_until, g_text[3] + 5);
+    strlcpy(g_title[4], "Leaf", sizeof(g_title[4]));
+    snprintf(g_text[4], sizeof(g_text[4]), "%u of %u", (unsigned) leaf,
+             (unsigned) (1u << key.p->height));
+    return ask_vote(start_approved);
 }
 
 static int finish(uint32_t c)
@@ -759,6 +893,12 @@ static int dispatch(const command_t *cmd)
             }
             return first(rd32(cmd->data));
         case INS_START:
+            if (cmd->p1 == MODE_VOTE) {
+                if (cmd->lc != SV_WIRE_LEN || cmd->data == NULL) {
+                    return io_send_sw(SW_BAD_LEN);
+                }
+                return start_vote(cmd->data, cmd->lc);
+            }
             if (cmd->lc != XS_MSG_LEN || cmd->data == NULL) {
                 return io_send_sw(SW_BAD_LEN);
             }

@@ -102,8 +102,55 @@ that gives it, to be read as reasoning and not as a proof:
 - With Anza's derivation, R0 is the `randomness` their signer starts from and the first accepted
   counter is the one it would pick, so an honest host produces exactly their signature.
 
-The message shown on screen today is a 32-byte digest. That is blind signing; showing what a
-Vector instruction does is on the list below.
+## What the user reads
+
+The app signs 32 bytes, asked for in one of three ways.
+
+| Asked as | The screen shows | What is signed |
+|---|---|---|
+| a message | "Message" and the 32 bytes in hex | the bytes |
+| a Vector digest | "Vector digest" and the 32 bytes in hex | SHA-256("vector:" \|\| digest) |
+| a Squads vote | the vote: approve or reject, the multisig, the transaction's number, the last slot | SHA-256("vector:" \|\| digest), the digest being the one of the vote's transaction |
+
+The first two are blind signing: hex says nothing of what a transaction does.
+
+For a Squads v4 vote cast through Vector, the device is not given a digest. The host sends what
+the vote is, 114 bytes: the member's vector account and its nonce, the multisig, the
+transaction's number, approve or reject, the last slot. The device builds the vote's transaction
+as Vector's SDK does, derives the proposal's address as Squads does, and hashes it all itself
+(`core/squads_vote.c`). Whatever the host sent, the signature is good for the vote on the screen
+and for nothing else: in any other transaction it does not verify.
+
+The screens of a vote, one after the other, as the emulator shows them:
+
+```
+Review         Squads vote
+Vote           Approve
+Multisig       Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed
+Transaction    #1
+Valid until    slot 483167395
+Leaf           0 of 256
+Sign vote
+Cancel
+```
+
+The two answers are "Sign vote" and "Cancel", not "Approve" and "Reject": those are what the vote
+itself may say.
+
+- A vote that never expires is refused. Vector's SDK says of a transaction with no last slot that
+  if it fails it "can then be sent again by anyone", and a signature that never lands still
+  costs a leaf.
+- A vote is refused at the key's last leaf. The verifier's README: "Sign the last leaf only with
+  a `Migrate` to another key: after it, the key never signs again."
+- Only a key of the scheme the verifier checks is asked: Blueshift 0.3 today.
+
+The screen cannot say what the transaction voted on does. The vote names it by its number in the
+multisig; its content is an account on chain, which the device does not see. That has to be read
+somewhere else, as for any Squads vote. Nor can the device tell a slot from a time: it shows the
+last slot, and that there is one. The member's own address is not on the screen either: a key
+that holds two vector accounts in one multisig is not told which of them votes.
+
+Everything else a vector account does is still signed as a digest.
 
 ## What is checked
 
@@ -117,10 +164,11 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_state_catches.sh` | The state test fails on each of 12 faults planted in the record code. |
 | `formal/check.sh` | A TLA+ model of the leaf record, checked with TLC: power lost at every step, pages lost at rest, the slot given to another key and back, a host free to send anything. No error over 23.7 million states at the bounds of `formal/Signer.cfg` (two keys, two messages, two counters, two leaves, four record writes, two pages lost). The model fails on each of 9 planted faults, and fails without the person's rule described above, which shows the rule is needed and not decoration. |
 | `scripts/test_harness_fails.sh` | The vector test fails on each corrupted case file. |
-| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. |
-| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 14 faults planted in the app. |
-| `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device's signature approves a proposal through Vector and the funds move; a signature moved to another proposal, changed, replayed or expired is refused. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
-| `scripts/demo_squads_catches.sh` | That run fails when the device signs the wrong thing. |
+| `scripts/test_vote.sh` | The device's reading of a Squads vote against Vector's SDK. For 64 votes (`test/vote_cases.txt`, written by `vector-signer` 0.2.0-rc.1 through `demo/squads`), the C code finds the same proposal address, the same digest and the same message to sign from the 114 bytes a host sends, and every one of those bytes reaches the digest. The test fails on each of 15 changed cases. `scripts/vote_cases.sh` makes the cases again with the SDK and compares. |
+| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. |
+| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 24 faults planted in the app, 10 of them in the vote. |
+| `scripts/demo_squads.sh` | A use of the key: a Squads v4 multisig, the mainnet program in a test runtime, in which one member's key is the app's. The device shows the vote and its signature approves a proposal through Vector: the funds move. A signature moved to another proposal, changed, replayed or expired is refused, and so is one the user read as a rejection, put in the transaction that approves. See [demo/squads](demo/squads/README.md), also for what the run does not show. |
+| `scripts/demo_squads_catches.sh` | That run fails when the device is shown another vote than the one to cast. |
 | `scripts/demo_squads_validator.sh` | The same run on a local validator (Agave 4.3.0) whose feature set is mainnet's, compared with mainnet's before each run. Every transaction is a signed V1 transaction sent over RPC, and one that a program refuses lands in a block as a failure. |
 
 The reference crates are built from source at pinned versions (`refgen/Cargo.toml`): crates.io
@@ -129,15 +177,17 @@ for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draf
 ## Not done yet
 
 - A run on a real device: timings, flash wear, and power actually cut during a signature.
-- A readable display of Vector instructions instead of a digest.
-- Vector's rule that the last leaf signs only a migration to another key.
+- A readable display of anything but a Squads vote: other Squads instructions, a transfer, a
+  migration.
+- The rule that the last leaf signs only a migration to another key, for digests: a vote refuses
+  the last leaf, a digest signed blind still takes it.
 - More than one key at a time.
 - A host library in Rust. `tools/xmsstool.c` is a command-line stand-in.
 
 ## Layout
 
 ```
-core/      the scheme and the leaf record: portable C99, no allocation
+core/      the scheme, the leaf record and the reading of a Squads vote: portable C99, no allocation
 app/       the Ledger app (Nano S Plus): seed, flash, screen, commands
 tools/     xmsstool: salt search, verification, public key
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)

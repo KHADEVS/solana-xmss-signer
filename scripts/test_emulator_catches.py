@@ -118,6 +118,69 @@ FAULTS = [
         "    if (record.status != XS_IDLE && memcmp(record.msg, g.asked_msg",
         ["bs03"],
     ),
+    # ---- a Squads vote ----
+    (
+        "the screen says Approve for a rejection",
+        '    strlcpy(g_text[0], vote.reject ? "Reject" : "Approve", sizeof(g_text[0]));\n',
+        '    strlcpy(g_text[0], "Approve", sizeof(g_text[0]));\n',
+        ["bs03"],
+    ),
+    (
+        "the screen shows another multisig than the one voted in",
+        "    sv_base58(vote.multisig, g_text[1]);\n",
+        "    sv_base58(vote.multisig, g_text[1]);\n"
+        "    g_text[1][5] = g_text[1][5] == 'A' ? 'B' : 'A';\n",
+        ["bs03"],
+    ),
+    (
+        "the screen shows another transaction than the one voted on",
+        "    sv_decimal(vote.index, g_text[2] + 1);\n",
+        "    sv_decimal(vote.index + 1, g_text[2] + 1);\n",
+        ["bs03"],
+    ),
+    (
+        "the screen shows another last slot than the vote's",
+        "    sv_decimal(vote.valid_until, g_text[3] + 5);\n",
+        "    sv_decimal(vote.valid_until + 1, g_text[3] + 5);\n",
+        ["bs03"],
+    ),
+    (
+        "a vote that never expires is put to the user",
+        "        case SV_NO_EXPIRY:\n            return io_send_sw(SW_NO_EXPIRY);\n",
+        "        case SV_NO_EXPIRY:\n            break;\n",
+        ["bs03"],
+    ),
+    (
+        "the opposite vote is signed",
+        "        sv_digest(&vote, leaf, digest);\n        sv_signed(digest, g.asked_msg);\n    }\n",
+        "        vote.reject ^= 1;\n        sv_digest(&vote, leaf, digest);\n"
+        "        vote.reject ^= 1;\n        sv_signed(digest, g.asked_msg);\n    }\n",
+        ["bs03"],
+    ),
+    (
+        "the vote's transaction names another leaf than the one that signs",
+        "        sv_digest(&vote, leaf, digest);\n",
+        "        sv_digest(&vote, leaf + 1, digest);\n",
+        ["bs03"],
+    ),
+    (
+        "the same vote asked again takes a new leaf",
+        "        leaf = leaf_for(&record, g.asked_msg);\n",
+        "        (void) leaf_for;\n",
+        ["bs03"],
+    ),
+    (
+        "a vote takes the key's last leaf",
+        "        if (leaf + 1 == ((uint32_t) 1 << key.p->height)) {\n",
+        "        if (0) {\n",
+        ["bs03"],
+    ),
+    (
+        "a key of another scheme is asked to cast a vote",
+        "    if (info.scheme != SCHEME_BLUESHIFT_03 || xmss_sig_len(key.p) != SV_SIGNATURE_LEN) {\n",
+        "    if (0) {\n",
+        ["anza03"],
+    ),
 ]
 
 

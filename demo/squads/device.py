@@ -2,36 +2,38 @@
 """The device's side of the demonstration: the app in the Ledger emulator,
 driven one line at a time.
 
-    device.py <app.elf> <tools dir> <work dir> [--plant bare]
+    device.py <app.elf> <tools dir> <work dir> [--plant other]
 
 It starts the emulator as a blank device, creates a Blueshift 0.3 key (the
 scheme of the vector-xmss verifier), sets its first leaf to 0, then answers
 the commands it reads on stdin, one line each on stdout:
 
-    ready <public key>                      once, when the key exists
-    sign <digest> <leaf>      ->  signed <leaf> <signature> <screens>
-    sign <digest> <leaf> bare ->  the same, signed as a plain message
-    refuse <digest>           ->  refused <next leaf>
-    next                      ->  next <next leaf>
+    ready <public key>                    once, when the key exists
+    vote <vote> <leaf>      ->  signed <leaf> <signature> <message> <screens>
+    cancel <vote>           ->  refused <next leaf>
+    message <bytes> <leaf>  ->  signed <leaf> <signature> <message> <screens>
+    next                    ->  next <next leaf>
     quit
 
-Bytes are hex. <screens> is JSON: the titles and texts the device showed
-before the user approved. `sign` presses Approve, `refuse` presses Reject:
-here the "user" is this script, which first checks that the screen shows the
-digest it was asked to sign.
+    <vote> is: <member> <nonce> <multisig> <transaction> <bump>
+               approve|reject <last slot>
+
+Bytes are hex. <message> is the 32 bytes the signature is of, and <screens>
+is JSON: the titles and texts the device showed before the user answered.
+
+`vote` is the app's reading of a Squads vote: the device is told what the
+vote is, builds the transaction and its Vector digest by itself, and shows
+the vote. Here the "user" is this script: it signs only if the screen says
+the vote it was asked to cast, and `cancel` reads the same screens and
+cancels. `message` has the app sign 32 bytes as they are, under the title
+"Message".
 
 Each signature is checked twice before it is handed over: by the C verifier
 of this repository, and by Blueshift's solana-xmss crate.
 
-The app signs 32 bytes in one of two ways: as a Vector digest (it shows
-"Vector digest" and signs SHA-256("vector:" || digest)), or as a plain message
-(it shows "Message" and signs the bytes themselves). `bare` asks for the
-second.
-
-`--plant bare` is a fault planted on purpose, to see the demonstration fail:
-every signature is asked as a plain message.
+`--plant other` is a fault planted on purpose, to see the demonstration fail:
+every vote is put to the device for the transaction after the one named.
 """
-import hashlib
 import json
 import os
 import re
@@ -50,7 +52,7 @@ def say(*words):
 
 def pages(screens):
     """Each title once, with its text over all its pages: the device numbers
-    the pages of a long value, "Vector digest (1/2)"."""
+    the pages of a long value, "Multisig (1/2)"."""
     out = []
     for lines in screens:
         if not lines:
@@ -82,13 +84,25 @@ def create_key(emu):
     return root + param
 
 
+def read_vote(words, planted):
+    member, nonce, multisig = (bytes.fromhex(word) for word in words[:3])
+    index, bump, valid_until = int(words[3]), int(words[4]), int(words[6])
+    reject = {"approve": 0, "reject": 1}[words[5]]
+    if planted:
+        index += 1
+    return t.Vote(member, nonce, multisig, index, bump, reject, valid_until)
+
+
 def main():
-    if len(sys.argv) not in (4, 6) or sys.argv[4:] not in ([], ["--plant", "bare"]):
+    if len(sys.argv) not in (4, 6) or sys.argv[4:] not in ([], ["--plant", "other"]):
         raise SystemExit(__doc__)
     elf, tools_dir, work = sys.argv[1:4]
     planted = bool(sys.argv[4:])
     _, n, plen, _, _, _ = t.SCHEMES[SCHEME]
     tools = t.Tools(tools_dir)
+    here = os.path.dirname(os.path.abspath(__file__))
+    # What this script holds a vote to be is what Vector's SDK makes of one.
+    t.check_vote_model(os.path.join(here, "..", "..", "test", "vote_cases.txt"), quiet=True)
     emu = t.Emulator(elf, work, load_flash=False)
     try:
         pk = create_key(emu)
@@ -98,6 +112,12 @@ def main():
         t.check(pk.hex() == want, "the public key is not the one of the device seed")
         say("ready", pk.hex())
 
+        def hand_over(leaf, sig, signed, seen):
+            valid = f"valid at leaf {leaf}"
+            t.check(tools.verify(SCHEME, pk, signed, sig) == valid, "the C verifier refuses it")
+            t.check(tools.ref_verify(SCHEME, pk, signed, sig) == valid, "Blueshift's crate refuses it")
+            say("signed", leaf, sig.hex(), signed.hex(), json.dumps(pages(seen), separators=(",", ":")))
+
         for line in sys.stdin:
             words = line.split()
             if not words:
@@ -106,25 +126,28 @@ def main():
                 break
             if words[0] == "next":
                 say("next", t.key_status(emu, n, plen)["next"])
-            elif words[0] == "sign":
-                digest, leaf = bytes.fromhex(words[1]), int(words[2])
-                mode = 0 if planted or words[3:] == ["bare"] else 1
+            elif words[0] == "vote":
+                vote, leaf = read_vote(words[1:8], planted), int(words[8])
+                seen = []
+                got, _, _, sig, signed = t.sign_vote(emu, tools, SCHEME, pk, vote, leaf, seen=seen)
+                hand_over(got, sig, signed, seen)
+            elif words[0] == "cancel":
+                vote = read_vote(words[1:8], planted)
+                leaf = t.key_status(emu, n, plen)["next"]
+                emu.send(t.INS_START, vote.wire(), p1=t.MODE_VOTE)
+                screens = t.answer_vote(emu, approve=False)
+                t.check(t.vote_shown(screens, vote, leaf), f"the screen of the vote to cancel: {screens}")
+                _, sw = emu.recv()
+                t.check(sw == "DENY", f"a cancelled vote answered {sw}")
+                say("refused", t.key_status(emu, n, plen)["next"])
+            elif words[0] == "message":
+                message, leaf = bytes.fromhex(words[1]), int(words[2])
                 seen = []
                 got, _, _, sig, signed, _ = t.sign(
-                    emu, tools, SCHEME, pk, digest, mode=mode, expect_leaf=leaf, seen=seen
+                    emu, tools, SCHEME, pk, message, mode=0, expect_leaf=leaf, seen=seen
                 )
-                want = hashlib.sha256(b"vector:" + digest).digest() if mode else digest
-                t.check(signed == want, "what was signed")
-                valid = f"valid at leaf {got}"
-                t.check(tools.verify(SCHEME, pk, signed, sig) == valid, "the C verifier refuses it")
-                t.check(tools.ref_verify(SCHEME, pk, signed, sig) == valid, "Blueshift's crate refuses it")
-                say("signed", got, sig.hex(), json.dumps(pages(seen), separators=(",", ":")))
-            elif words[0] == "refuse":
-                emu.send(t.INS_START, bytes.fromhex(words[1]), p1=1)
-                emu.answer("Sign with", approve=False)
-                _, sw = emu.recv()
-                t.check(sw == "DENY", f"a refused START answered {sw}")
-                say("refused", t.key_status(emu, n, plen)["next"])
+                t.check(signed == message, "what was signed")
+                hand_over(got, sig, signed, seen)
             else:
                 raise SystemExit(f"unknown command: {line!r}")
     finally:

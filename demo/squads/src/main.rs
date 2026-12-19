@@ -3,6 +3,7 @@
 //!
 //!     squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]
 //!     squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>
+//!     squads-demo vote-vectors <cases>
 //!
 //! `mainnet dir` holds what `fetch_mainnet.py` wrote: the Squads v4 program
 //! and its config account, as mainnet has them. The verifier is Blueshift's
@@ -14,6 +15,12 @@
 //! are ordinary keys. A proposal moves 1 SOL out of the vault. One ordinary
 //! member approves; the device gives the second approval, through Vector,
 //! and the funds move. On the way it checks what must be refused.
+//!
+//! The device is not handed a digest to sign. It is told what the vote is,
+//! builds the vote's transaction and its digest itself, and shows the vote:
+//! approve or reject, which multisig, which transaction, until which slot.
+//! The run holds its screens and its signature against the transaction
+//! Vector's SDK prepares.
 //!
 //! Without `--validator` the programs run in Mollusk, the test runtime
 //! Vector's own tests use. It executes the real program code, with
@@ -29,6 +36,7 @@
 
 mod chain;
 mod squads;
+mod vectors;
 
 use std::{
     env, fs,
@@ -100,9 +108,11 @@ struct Device {
     stdout: BufReader<ChildStdout>,
 }
 
-/// A signature, and what the screen showed before the user approved.
+/// A signature, the 32 bytes it is of, and what the screen showed before
+/// the user approved.
 struct Signed {
     signature: Vec<u8>,
+    message: Vec<u8>,
     screens: Vec<(String, String)>,
 }
 
@@ -153,30 +163,45 @@ impl Device {
         answer.strip_prefix("next ").expect("next").parse().unwrap()
     }
 
-    /// The user approves `digest` on the device, which signs it at `leaf`:
-    /// as a Vector digest, or with `bare` as a plain message of 32 bytes.
-    fn sign(&mut self, digest: &[u8; 32], leaf: u32, bare: bool) -> Signed {
-        let mode = if bare { " bare" } else { "" };
-        let answer = self.ask(&format!("sign {} {leaf}{mode}", hex(digest)));
-        let mut words = answer.splitn(4, ' ');
+    /// The device's answer to `request`: a signature at `leaf`.
+    fn signed(&mut self, request: &str, leaf: u32) -> Signed {
+        let answer = self.ask(request);
+        let mut words = answer.splitn(5, ' ');
         check(words.next() == Some("signed"), "the device did not sign");
         check(
             words.next() == Some(leaf.to_string().as_str()),
             "the device signed at another leaf than the transaction names",
         );
         let signature = unhex(words.next().unwrap());
+        let message = unhex(words.next().unwrap());
         let screens = serde_json::from_str(words.next().unwrap()).expect("screens");
-        Signed { signature, screens }
+        Signed {
+            signature,
+            message,
+            screens,
+        }
     }
 
-    /// The user refuses `digest` on the device. Returns its next leaf.
-    fn refuse(&mut self, digest: &[u8; 32]) -> u32 {
-        let answer = self.ask(&format!("refuse {}", hex(digest)));
+    /// The user reads `vote` on the device and signs it.
+    fn vote(&mut self, vote: &Vote) -> Signed {
+        self.signed(&format!("vote {} {}", vote.told(), vote.leaf), vote.leaf)
+    }
+
+    /// The user reads `vote` on the device and cancels. Returns the device's
+    /// next leaf.
+    fn cancel(&mut self, vote: &Vote) -> u32 {
+        let answer = self.ask(&format!("cancel {}", vote.told()));
         answer
             .strip_prefix("refused ")
             .expect("refused")
             .parse()
             .unwrap()
+    }
+
+    /// The user approves `bytes` on the device as a plain message, which it
+    /// signs as they are at `leaf`.
+    fn message(&mut self, bytes: &[u8; 32], leaf: u32) -> Signed {
+        self.signed(&format!("message {} {leaf}", hex(bytes)), leaf)
     }
 
     fn stop(mut self) {
@@ -232,9 +257,15 @@ fn v1_size(payer: &Address, instructions: &[Instruction]) -> (usize, u8) {
 
 // ---- a vote from the device ------------------------------------------------
 
-/// A transaction in which the member's vector account runs one instruction,
-/// waiting for the device.
+/// A vote of the device's account on a transaction of the multisig, and the
+/// transaction that casts it, waiting for the device.
 struct Vote {
+    member: Address,
+    nonce: [u8; 32],
+    multisig: Address,
+    index: u64,
+    bump: u8,
+    approve: bool,
     digest: [u8; 32],
     leaf: u32,
     valid_until: u64,
@@ -242,6 +273,48 @@ struct Vote {
 }
 
 impl Vote {
+    /// What the device is told: what the vote is, and nothing of the
+    /// transaction that casts it, which the device builds itself.
+    fn told(&self) -> String {
+        format!(
+            "{} {} {} {} {} {} {}",
+            hex(self.member.as_ref()),
+            hex(&self.nonce),
+            hex(self.multisig.as_ref()),
+            self.index,
+            self.bump,
+            if self.approve { "approve" } else { "reject" },
+            self.valid_until,
+        )
+    }
+
+    /// What the device has to show for it, screen after screen.
+    fn screens(&self) -> Vec<(String, String)> {
+        let vote = if self.approve { "Approve" } else { "Reject" };
+        [
+            ("Review", "Squads vote".to_string()),
+            ("Vote", vote.to_string()),
+            ("Multisig", self.multisig.to_string()),
+            ("Transaction", format!("#{}", self.index)),
+            ("Valid until", format!("slot {}", self.valid_until)),
+            ("Leaf", format!("{} of 256", self.leaf)),
+            ("Sign vote", String::new()),
+        ]
+        .map(|(title, text)| (title.to_string(), text))
+        .to_vec()
+    }
+
+    /// In a few words.
+    fn summary(&self) -> String {
+        format!(
+            "{} #{}, until slot {}, at leaf {}",
+            if self.approve { "approve" } else { "reject" },
+            self.index,
+            self.valid_until,
+            self.leaf,
+        )
+    }
+
     /// Its instructions with a signature of the right length and leaf, and
     /// nothing else: what someone without the key can build.
     fn unsigned(&self) -> Vec<Instruction> {
@@ -254,15 +327,25 @@ impl Vote {
     }
 }
 
-/// Prepares it. The device's next leaf, the account's nonce and the last
-/// slot the vote may land in all go into what the device signs.
+/// Prepares the member's vote on transaction `index` of `multisig`. The
+/// device's next leaf, the account's nonce and the last slot the vote may
+/// land in all go into what the device signs.
 fn prepare_vote(
     chain: &Chain,
     device: &mut Device,
     member: &VectorKey<Xmss>,
     payer: &Address,
-    instruction: &Instruction,
+    multisig: &Address,
+    index: u64,
+    approve: bool,
 ) -> Vote {
+    let (proposal, bump) = squads::proposal_and_bump(multisig, index);
+    let name = if approve {
+        "proposal_approve"
+    } else {
+        "proposal_reject"
+    };
+    let instruction = &squads::vote(name, multisig, &member.address(), &proposal);
     let (nonce, lowest) = chain.vector(&member.address());
     let leaf = device.next_leaf();
     check(leaf >= lowest, "the device is behind the chain's leaf");
@@ -284,6 +367,12 @@ fn prepare_vote(
         "the key's message is not SHA-256(\"vector:\" || digest)",
     );
     Vote {
+        member: member.address(),
+        nonce,
+        multisig: *multisig,
+        index,
+        bump,
+        approve,
         digest: prepared.digest,
         leaf,
         valid_until,
@@ -291,31 +380,53 @@ fn prepare_vote(
     }
 }
 
-/// The user approves it on the device. Returns the transaction's
-/// instructions, as they were signed.
-fn sign_vote(device: &mut Device, vote: Vote) -> Vec<Instruction> {
-    sign_as(device, vote, false)
-}
-
-/// [`sign_vote`], or with `bare` the same bytes signed as a plain message.
-fn sign_as(device: &mut Device, vote: Vote, bare: bool) -> Vec<Instruction> {
-    let signed = device.sign(&vote.digest, vote.leaf, bare);
-    check(
-        signed.signature.len() == SIGNATURE_LEN,
-        "the signature is not 1,037 bytes",
-    );
+/// What the device showed, a screen a line.
+fn show(signed: &Signed) {
     for (title, text) in &signed.screens {
         let colon = if text.is_empty() { "" } else { ": " };
         println!("      on the device    {title}{colon}{text}");
     }
-    let title = if bare { "Message" } else { "Vector digest" };
-    let shown = signed.screens.iter().find(|(shown, _)| shown == title);
+}
+
+/// Screens as they compare: a long value wraps where it has a space, and the
+/// space is then not on the screen.
+fn unspaced(screens: &[(String, String)]) -> Vec<(String, String)> {
+    let unspace = |(title, text): &(String, String)| (title.clone(), text.replace(' ', ""));
+    screens.iter().map(unspace).collect()
+}
+
+/// The user reads `vote` on the device and signs it. The screens are the
+/// vote's and nothing else, and the signature is of the digest Vector's SDK
+/// gives the vote's transaction, which the device was not given.
+fn read_and_sign(device: &mut Device, vote: &Vote) -> Vec<u8> {
+    println!("   the device is told the vote: {}", vote.summary());
+    let signed = device.vote(vote);
+    show(&signed);
     check(
-        shown.is_some_and(|(_, text)| *text == hex(&vote.digest)),
-        "the screen did not show the digest of this transaction under its title",
+        unspaced(&signed.screens) == unspaced(&vote.screens()),
+        "the screen did not show the vote of this transaction, and nothing else",
     );
+    check(
+        signed.message == vote.prepared.messages[0],
+        "the device did not sign the digest Vector's SDK gives this transaction",
+    );
+    check(
+        signed.signature.len() == SIGNATURE_LEN,
+        "the signature is not 1,037 bytes",
+    );
+    println!(
+        "   it signed the digest of the transaction Vector's SDK prepared: {}",
+        hex(&vote.digest)
+    );
+    signed.signature
+}
+
+/// [`read_and_sign`], then the transaction's instructions, as they were
+/// signed.
+fn sign_vote(device: &mut Device, vote: Vote) -> Vec<Instruction> {
+    let signature = read_and_sign(device, &vote);
     vote.prepared
-        .finish(&[signed.signature])
+        .finish(&[signature])
         .expect("the SDK takes the device's signature")
 }
 
@@ -409,6 +520,9 @@ fn main() {
     if args.first().map(String::as_str) == Some("validator-args") && args.len() == 4 {
         return validator_args(Path::new(&args[1]), &args[2], Path::new(&args[3]));
     }
+    if args.first().map(String::as_str) == Some("vote-vectors") && args.len() == 2 {
+        return vectors::print(args[1].parse().expect("a number of cases"));
+    }
     let mut url = None;
     if args.first().map(String::as_str) == Some("--validator") && args.len() > 1 {
         url = Some(args.remove(1));
@@ -417,6 +531,7 @@ fn main() {
     if args.len() < 3 {
         eprintln!("usage: squads-demo [--validator <rpc url>] <mainnet dir> <xmss verifier .so> <device command> [args...]");
         eprintln!("       squads-demo validator-args <mainnet dir> <xmss verifier .so> <out dir>");
+        eprintln!("       squads-demo vote-vectors <cases>");
         process::exit(2);
     }
     let mainnet = Mainnet::read(Path::new(&args[0]));
@@ -627,12 +742,12 @@ fn main() {
     let approve = squads::vote("proposal_approve", &multisig, &device_member, &proposal);
 
     // The user says no: nothing is signed, no leaf is spent.
-    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &approve);
+    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 1, true);
     check(
-        device.refuse(&vote.digest) == 0,
-        "a refusal on the device spent a leaf",
+        device.cancel(&vote) == 0,
+        "a vote cancelled on the device spent a leaf",
     );
-    println!("   refused on the device: nothing signed, its next leaf is still 0");
+    println!("   cancelled on the device: nothing signed, its next leaf is still 0");
 
     // Without the device there is no vote.
     let mut direct = approve.clone();
@@ -668,13 +783,8 @@ fn main() {
     println!("   refused: the vote without the instructions that check the signature (Vector: NotAdvanced)");
 
     // The user says yes.
-    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &approve);
-    let (digest, valid_until) = (vote.digest, vote.valid_until);
-    println!("   to sign: digest {}", hex(&digest));
-    println!(
-        "            leaf {}, valid until slot {valid_until}",
-        vote.leaf
-    );
+    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 1, true);
+    let digest = vote.digest;
     let transaction = sign_vote(&mut device, vote);
     let (size, signatures) = v1_size(&relayer, &transaction);
     check(size <= MAX_TRANSACTION_SIZE, "the transaction does not fit");
@@ -789,13 +899,7 @@ fn main() {
     // ---- a signature that never lands ----
     println!("\n7. The device rejects proposal 2");
     chain.pass(10);
-    let reject = squads::vote(
-        "proposal_reject",
-        &multisig,
-        &device_member,
-        &other_proposal,
-    );
-    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &reject);
+    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, false);
     check(vote.leaf == 1, "the second signature does not take leaf 1");
     let late_after = vote.valid_until;
     let late = sign_vote(&mut device, vote);
@@ -817,7 +921,7 @@ fn main() {
         "   the chain still waits at leaf 1; the device is at 2, and leaf 1 signs nothing else"
     );
 
-    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &reject);
+    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, false);
     check(vote.leaf == 2, "the next signature does not take leaf 2");
     let next_digest = vote.digest;
     let transaction = sign_vote(&mut device, vote);
@@ -849,15 +953,20 @@ fn main() {
 
     // ---- the app's other way of signing ----
     println!("\n8. The same bytes, signed as a plain message");
-    let approve = squads::vote(
-        "proposal_approve",
-        &multisig,
-        &device_member,
-        &other_proposal,
-    );
-    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &approve);
+    let vote = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, true);
     check(vote.leaf == 3, "this signature does not take leaf 3");
-    let passed_off = sign_as(&mut device, vote, true);
+    let signed = device.message(&vote.digest, vote.leaf);
+    show(&signed);
+    let digest_shown =
+        |(title, text): &(String, String)| title == "Message" && *text == hex(&vote.digest);
+    check(
+        signed.screens.iter().any(digest_shown) && signed.message == vote.digest,
+        "the device did not show and sign the bytes as a message",
+    );
+    let passed_off = vote
+        .prepared
+        .finish(&[signed.signature])
+        .expect("the SDK takes a signature of the right length and leaf");
     check(
         chain.send(&relayer, &passed_off) == refused_with(0, BAD_SIGNATURE),
         "a signature of a plain message passes for a vote",
@@ -868,7 +977,32 @@ fn main() {
         "proposal 2 gained an approval",
     );
     println!("   a vote for #2, shown to the user as a \"Message\": refused (the verifier: {BAD_SIGNATURE})");
-    println!("   #2 still has Bob's approval alone");
+    println!("   #2 still has one approval, Bob's");
+
+    // ---- what the screen said is all the signature can do ----
+    println!("\n9. One vote on the screen, another in the transaction");
+    let shown = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, false);
+    let sent = prepare_vote(&chain, &mut device, &member, &relayer, &multisig, 2, true);
+    check(
+        shown.leaf == 4 && sent.leaf == 4,
+        "these signatures do not take leaf 4",
+    );
+    let signature = read_and_sign(&mut device, &shown);
+    let swapped = sent
+        .prepared
+        .finish(&[signature])
+        .expect("the SDK takes a signature of the right length and leaf");
+    check(
+        chain.send(&relayer, &swapped) == refused_with(0, BAD_SIGNATURE),
+        "a signature the user read as a rejection approves",
+    );
+    let state = squads::Proposal::read(chain.data(&other_proposal));
+    check(
+        state.status == "Active" && state.approved == [bob] && state.rejected == [device_member],
+        "proposal 2 changed",
+    );
+    println!("   the same signature, in the transaction that approves #2: refused (the verifier: {BAD_SIGNATURE})");
+    println!("   #2 is as it was: Bob's approval, the device's rejection");
     check(chain.lamports(&thief) == 0, "the thief received something");
     check(
         chain.lamports(&vault) == 9 * SOL,
