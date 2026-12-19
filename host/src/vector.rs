@@ -207,7 +207,11 @@ impl Migration {
     /// `tree` at `leaf`, before its two answers, "Sign migration" and
     /// "Cancel".
     pub fn screens(&self, tree: u32, leaf: u32, leaves: u32) -> Vec<Screen> {
-        let last = if leaf + 1 == leaves { ", the last" } else { "" };
+        let last = if leaf.checked_add(1) == Some(leaves) {
+            ", the last"
+        } else {
+            ""
+        };
         [
             ("Review", "Key migration".to_string()),
             ("Account", base58(&self.account)),

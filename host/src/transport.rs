@@ -30,6 +30,9 @@ fn timed_out() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "no answer from the device in time")
 }
 
+/// The most data an answer carries: what the two bytes of a length hold.
+const MAX_ANSWER: usize = 0xFFFF;
+
 /// The app in Speculos, Ledger's emulator, on its APDU port
 /// (`--apdu-port`, 9999 unless told otherwise).
 pub struct Speculos {
@@ -100,7 +103,14 @@ impl Transport for Speculos {
         let mut length = [0u8; 4];
         self.read_all(&mut length, deadline)?;
         // The length counts the data; the status word follows it.
-        let mut answer = vec![0u8; u32::from_be_bytes(length) as usize + 2];
+        let length = u32::from_be_bytes(length) as usize;
+        if length > MAX_ANSWER {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "an answer longer than a command's answer can be",
+            ));
+        }
+        let mut answer = vec![0u8; length + 2];
         self.read_all(&mut answer, deadline)?;
         Ok(answer)
     }
@@ -117,8 +127,14 @@ const TAG_APDU: u8 = 0x05;
 /// report's number, in the first one the command's length, then the bytes.
 /// Where the system wants the number of the HID report in front of each, it
 /// is 0: the device has only one.
+///
+/// # Panics
+///
+/// If `command` is longer than 65,535 bytes, more than the two bytes of its
+/// length can say. A command of the app is 260 bytes at most.
 pub fn reports(command: &[u8]) -> Vec<[u8; REPORT_LEN]> {
-    let mut payload = (command.len() as u16).to_be_bytes().to_vec();
+    let length = u16::try_from(command.len()).expect("a command of 65,535 bytes at most");
+    let mut payload = length.to_be_bytes().to_vec();
     payload.extend_from_slice(command);
     payload
         .chunks(REPORT_LEN - 5)
@@ -321,6 +337,19 @@ mod tests {
         assert_eq!(long[2][..5], [1, 1, 5, 0, 2]);
         assert_eq!(long[2][5..8], command[116..]);
         assert!(long[2][8..].iter().all(|&byte| byte == 0));
+
+        // The longest command its length can say: every byte of it is sent.
+        let longest = reports(&vec![9u8; 65_535]);
+        assert_eq!(longest[0][5..7], [0xFF, 0xFF]);
+        assert_eq!(longest.len(), (2 + 65_535usize).div_ceil(REPORT_LEN - 5));
+    }
+
+    /// A command longer than its length can say is not sent under another
+    /// length.
+    #[test]
+    #[should_panic(expected = "65,535 bytes at most")]
+    fn a_command_longer_than_its_length_can_say() {
+        reports(&vec![9u8; 65_536]);
     }
 
     /// An answer comes back the way a command goes.
@@ -385,6 +414,27 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         drop(speculos);
         silent.join().unwrap();
+    }
+
+    /// A peer that announces more than an answer holds is not believed, and
+    /// nothing of that size is set aside for it.
+    #[test]
+    fn an_answer_too_long_is_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut command = [0u8; 9];
+            stream.read_exact(&mut command).unwrap();
+            // 65,536 bytes of data announced, and none sent.
+            stream.write_all(&[0, 1, 0, 0]).unwrap();
+        });
+        let mut speculos = Speculos::connect(address).unwrap();
+        let error = speculos
+            .exchange(&[0xE0, 0x10, 0, 0, 0], Duration::from_secs(5))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        peer.join().unwrap();
     }
 
     /// A late answer to a command given up on is not taken for the next

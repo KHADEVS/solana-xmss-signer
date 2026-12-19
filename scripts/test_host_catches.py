@@ -56,6 +56,14 @@ DESK = [
         "        if false {\n",
     ),
     (
+        "a command longer than its length byte can say is sent under another length",
+        "device.rs",
+        "        let Ok(length) = u8::try_from(data.len()) else {\n"
+        "            return unexpected(\"a command longer than the app takes\");\n"
+        "        };\n",
+        "        let length = data.len() as u8;\n",
+    ),
+    (
         "a refusal is taken for an answer",
         "device.rs",
         "        let (answer, status) = self.raw(&command, patience)?;\n        if status != 0x9000 {\n",
@@ -72,6 +80,18 @@ DESK = [
         "device.rs",
         "        if name != APP_NAME {\n",
         "        if false {\n",
+    ),
+    (
+        "an answer that only starts as \"no key\" is taken for it",
+        "device.rs",
+        "        if answer == [0] {\n",
+        "        if answer.first() == Some(&0) {\n",
+    ),
+    (
+        "a count of leaves with more behind it is taken while the next key is worked out",
+        "device.rs",
+        "            if answer.len() != 4 + key_len || be32(&answer) != done {\n",
+        "            if answer.len() < 4 + key_len || be32(&answer) != done {\n",
     ),
     (
         "the key's next leaf is read one byte off",
@@ -150,6 +170,12 @@ DESK = [
         "transport.rs",
         "            report[3..5].copy_from_slice(&(sequence as u16).to_be_bytes());\n",
         "            let _ = sequence;\n",
+    ),
+    (
+        "the emulator is believed on the length of an answer, whatever it says",
+        "transport.rs",
+        "        if length > MAX_ANSWER {\n",
+        "        if false {\n",
     ),
     (
         "a late answer is taken for the next command's",

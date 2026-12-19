@@ -409,7 +409,11 @@ impl<T: Transport> Device<T> {
     }
 
     fn call(&mut self, ins: u8, p1: u8, data: &[u8], patience: Duration) -> Result<Vec<u8>, Error> {
-        let mut command = vec![CLA, ins, p1, 0, data.len() as u8];
+        // One byte says how long a command's data is.
+        let Ok(length) = u8::try_from(data.len()) else {
+            return unexpected("a command longer than the app takes");
+        };
+        let mut command = vec![CLA, ins, p1, 0, length];
         command.extend_from_slice(data);
         let (answer, status) = self.raw(&command, patience)?;
         if status != 0x9000 {
@@ -446,7 +450,9 @@ impl<T: Transport> Device<T> {
     /// The key the device holds, if it holds one.
     pub fn key(&mut self) -> Result<Option<Key>, Error> {
         let answer = self.call(INS_KEY, 0, &[], self.command_patience)?;
-        if answer.first() == Some(&0) {
+        // "No key" is one byte, and nothing after it: the late answer of
+        // another command, which may start the same, is not one.
+        if answer == [0] {
             return Ok(None);
         }
         if answer.len() < 16 || answer[0] != 1 {
@@ -553,18 +559,22 @@ impl<T: Transport> Device<T> {
     pub fn next_key(&mut self, mut progress: impl FnMut(u32)) -> Result<Vec<u8>, Error> {
         let key = self.held_key()?;
         self.next = None;
+        let leaves = key.scheme.leaves();
         let mut answer = Vec::new();
-        for done in 1..=key.scheme.leaves() {
+        for done in 1..=leaves {
             answer = self.call(INS_NEXT, u8::from(done > 1), &[], self.command_patience)?;
-            if answer.len() < 4 || be32(&answer) != done {
+            // How many leaves are done, and with the last one the key.
+            let key_len = if done == leaves {
+                key.scheme.public_key_len()
+            } else {
+                0
+            };
+            if answer.len() != 4 + key_len || be32(&answer) != done {
                 return unexpected(format!("leaf {done} of the next key"));
             }
             progress(done);
         }
         let next_key = answer[4..].to_vec();
-        if next_key.len() != key.scheme.public_key_len() {
-            return unexpected("the next key");
-        }
         self.next = Some((key.scheme, key.account, key.tree, next_key.clone()));
         Ok(next_key)
     }
@@ -734,5 +744,37 @@ impl<T: Transport> Device<T> {
             });
         }
         Ok(signature)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keeps the last command, and answers that all went well.
+    #[derive(Default)]
+    struct Kept(Vec<u8>);
+
+    impl Transport for Kept {
+        fn exchange(&mut self, command: &[u8], _patience: Duration) -> io::Result<Vec<u8>> {
+            self.0 = command.to_vec();
+            Ok(vec![0x90, 0x00])
+        }
+    }
+
+    /// One byte says how long a command's data is: more than it can say is
+    /// not sent cut short.
+    #[test]
+    fn a_command_too_long_is_not_sent() {
+        let mut device = Device::new(Kept::default());
+        let most = device.call(INS_START, MODE_MESSAGE, &[7; 255], Duration::ZERO);
+        assert!(most.is_ok());
+        let sent = &device.transport.0;
+        assert_eq!((sent.len(), sent[4]), (260, 255));
+
+        let mut device = Device::new(Kept::default());
+        let over = device.call(INS_START, MODE_MESSAGE, &[7; 256], Duration::ZERO);
+        assert!(matches!(over, Err(Error::Unexpected(_))));
+        assert!(device.transport.0.is_empty(), "something was sent");
     }
 }

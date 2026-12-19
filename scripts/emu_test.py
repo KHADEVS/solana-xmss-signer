@@ -499,8 +499,11 @@ class Tools:
 def key_status(emu, n, plen):
     data, sw = emu.call(INS_KEY)
     check(sw == "OK", f"KEY answered {sw}")
-    if data[0] == 0:
+    if data[:1] == b"\x00":
+        # One byte, and nothing after it: a host tells "no key" by that.
+        check(len(data) == 1, f"a device without a key answered {data.hex()}")
         return None
+    check(data[:1] == b"\x01" and len(data) == 16 + n + plen, f"KEY answered {data.hex()}")
     return {
         "scheme": data[1],
         "account": struct.unpack(">I", data[2:6])[0],

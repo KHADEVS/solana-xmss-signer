@@ -117,7 +117,7 @@ macOS was not tried.
 | Script | What it shows |
 |---|---|
 | `scripts/test_host.sh` | Without a device (`cargo test`): what the library makes of a vote and of a migration against the answers of Vector's SDK (64 and 48 cases: proposal address, key hash, digest, message, screens); the signatures the two projects published, verified or refused as their files say, and the search finding their salts; a signature from start to end against a device that is a script, command for command and byte for byte, with the answers a device should never give (a signature that does not verify, a short part, another length) and each refusal. |
-| `scripts/test_host_catches.sh` | Those tests fail on each of 23 faults planted in the library. With `--emulator`, 4 more that only the app can show. |
+| `scripts/test_host_catches.sh` | Those tests fail on each of 27 faults planted in the library. With `--emulator`, 4 more that only the app can show. |
 | `scripts/test_host_emulator.sh` | Against the app in Speculos, with a script as the person: the session of `examples/session.rs`, where two votes and a migration are signed only if the screens are the ones the library said, and every signature is verified by the library and by Blueshift's crate; the same session stopped by a vote that is not the one expected; and `examples/checks.rs`, 90 checks of the edges: refusals, a request asked twice, a transaction that is not the one expected, a cancelled vote, the key's last leaf, a spent key, and a key of each of the other two schemes. |
 
 ## Not done

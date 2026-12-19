@@ -30,6 +30,8 @@ enum Fault {
     Status(u16),
     /// START gets no answer.
     Silent,
+    /// At this leaf of the next key, a byte follows what NEXT answers.
+    LongCount(u32),
 }
 
 struct Scripted {
@@ -53,6 +55,11 @@ struct Scripted {
     /// of another message.
     any_counter: bool,
     fault: Fault,
+    /// What KEY answers in place of the key, if anything.
+    key_answer: Option<Vec<u8>>,
+    /// The key NEXT works out, and how many of its leaves are done.
+    next_key: Vec<u8>,
+    next_done: u32,
     /// Every command received.
     log: Vec<Vec<u8>>,
 }
@@ -113,6 +120,9 @@ impl Scripted {
             next_leaf: leaf,
             status: 0,
             fault,
+            key_answer: None,
+            next_key: (0..41).map(|i| 0xA0 ^ i).collect(),
+            next_done: 0,
             log: Vec::new(),
         };
         (scripted, message)
@@ -144,6 +154,9 @@ impl Transport for Scripted {
                 )
             }
             (0xE0, 0x10) => {
+                if let Some(other) = &self.key_answer {
+                    return answer(other, 0x9000);
+                }
                 let mut key = vec![1, 0];
                 key.extend_from_slice(&self.account.to_be_bytes());
                 key.extend_from_slice(&self.tree.to_be_bytes());
@@ -152,6 +165,20 @@ impl Transport for Scripted {
                 key.push(self.status);
                 key.extend_from_slice(&self.public_key);
                 answer(&key, 0x9000)
+            }
+            (0xE0, 0x14) => {
+                if command[2] == 0 {
+                    self.next_done = 0;
+                }
+                self.next_done += 1;
+                let mut data = self.next_done.to_be_bytes().to_vec();
+                if self.next_done == 256 {
+                    data.extend_from_slice(&self.next_key);
+                }
+                if self.fault == Fault::LongCount(self.next_done) {
+                    data.push(0);
+                }
+                answer(&data, 0x9000)
             }
             (0xE0, 0x20) => match self.fault {
                 Fault::Status(status) => answer(&[], status),
@@ -396,6 +423,54 @@ fn a_key_as_the_device_gives_it() {
         "a spent key gives its last answer again"
     );
     assert!(held(0, 0, 256).signing_leaves().is_empty());
+}
+
+/// "No key" is one byte. An answer that only starts like it is not one: the
+/// late answer of a START does, a leaf and its salt base.
+#[test]
+fn a_device_without_a_key() {
+    let key_after = |answer: &[u8]| {
+        let (mut scripted, _) = Scripted::new(Fault::None);
+        scripted.key_answer = Some(answer.to_vec());
+        Device::new(scripted).key()
+    };
+    assert!(matches!(key_after(&[0]), Ok(None)));
+
+    let (scripted, _) = Scripted::new(Fault::None);
+    let late = [&scripted.leaf()[..], &scripted.salt_base].concat();
+    assert_eq!(late[0], 0, "a leaf of the tree starts with a zero byte");
+    assert!(matches!(key_after(&late), Err(Error::Unexpected(_))));
+    assert!(matches!(key_after(&[0, 0]), Err(Error::Unexpected(_))));
+    assert!(matches!(key_after(&[]), Err(Error::Unexpected(_))));
+}
+
+/// The next key comes a leaf at a time: how many are done and, with the
+/// last one, the key.
+#[test]
+fn the_next_key_leaf_by_leaf() {
+    let (scripted, _) = Scripted::new(Fault::None);
+    let next_key = scripted.next_key.clone();
+    let mut device = Device::new(scripted);
+    let mut told = Vec::new();
+    assert_eq!(device.next_key(|done| told.push(done)).unwrap(), next_key);
+    assert_eq!(told, (1..=256).collect::<Vec<u32>>());
+    // The key is asked for, then the first leaf from the start, and every
+    // other as the one after.
+    let log = commands(device);
+    assert_eq!(log.len(), 257);
+    assert_eq!(log[1], [0xE0, 0x14, 0, 0, 0]);
+    assert!(log[2..]
+        .iter()
+        .all(|command| command[..] == [0xE0, 0x14, 1, 0, 0]));
+
+    // More than a count before the last leaf, or a key longer than the
+    // scheme's: not an answer of the app, and nothing follows it.
+    for leaf in [3u32, 256] {
+        let (scripted, _) = Scripted::new(Fault::LongCount(leaf));
+        let mut device = Device::new(scripted);
+        assert!(matches!(device.next_key(|_| ()), Err(Error::Unexpected(_))));
+        assert_eq!(commands(device).len(), 1 + leaf as usize);
+    }
 }
 
 /// A vote whose expected message is another transaction's: the device gets

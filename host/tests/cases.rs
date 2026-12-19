@@ -249,6 +249,28 @@ fn published_signatures_verify() {
     );
 }
 
+/// The screens are words about any leaf: none of them is a reason to stop.
+#[test]
+fn screens_of_a_leaf_the_key_does_not_have() {
+    let migration = Migration {
+        account: [1; 32],
+        nonce: [2; 32],
+        payer: [3; 32],
+        valid_until: 9,
+    };
+    let screens = migration.screens(1, u32::MAX, 256);
+    assert_eq!(
+        screens[4],
+        ("Leaf".to_string(), format!("{} of 256", u32::MAX))
+    );
+    let last = migration.screens(1, 255, 256);
+    assert_eq!(
+        last[4],
+        ("Leaf".to_string(), "255 of 256, the last".to_string())
+    );
+    assert_eq!(migration.screens(1, 254, 256)[4].1, "254 of 256");
+}
+
 #[test]
 fn a_scheme_has_the_sizes_the_projects_publish() {
     let sizes = |scheme: Scheme| {
