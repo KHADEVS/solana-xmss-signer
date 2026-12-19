@@ -9,8 +9,8 @@ ledgerblue, here pointed at the emulator's port. This script is the person
 at the device. It reads the screens and presses the buttons:
 
   - a key to create, a first leaf to set: approved;
-  - a vote: signed only if the screens are, line for line, the ones the
-    session printed, and cancelled otherwise;
+  - a vote, a migration: signed only if the screens are, line for line, the
+    ones the session printed, and cancelled otherwise;
   - 32 bytes to sign blind: approved only if the screen shows the bytes the
     session printed;
   - when the session says blind signing is off, it is turned on in the app's
@@ -122,7 +122,7 @@ def main():
     threading.Thread(target=listen, daemon=True).start()
 
     vote, collecting, message = [], False, None
-    votes = messages = turned_on = cancelled = 0
+    votes = moves = messages = turned_on = cancelled = 0
     over = False
 
     def hear():
@@ -137,7 +137,7 @@ def main():
                 over = True
                 return
             print(f"   session | {line}", flush=True)
-            if re.match(r"vote \d+ of \d+:", line):
+            if re.match(r"(vote|migration) \d+ of \d+:", line):
                 vote, collecting = [], True
             elif collecting and line.startswith("      "):
                 vote.append(line.strip())
@@ -168,19 +168,24 @@ def main():
             time.sleep(0.3)
             hear()
             if first == ["Review"]:
-                screens = pages(read_question(emu, "Sign vote"))
+                # A vote or a migration: each has its own answer.
+                moving = "Key migration" in " ".join(emu.screen())
+                sign = "Sign migration" if moving else "Sign vote"
+                screens = pages(read_question(emu, sign))
                 seen = [unspaced(f"{title}: {text}") for title, text in screens[:-1]]
                 want = [unspaced(line) for line in vote]
                 if planted:
                     want = [re.sub(r"^Transaction:#(\d+)$", lambda m: f"Transaction:#{int(m.group(1)) + 1}", w)
                             for w in want]
-                if seen == want and screens[-1] == ["Sign vote", ""]:
+                if seen == want and screens[-1] == [sign, ""]:
                     answer(emu)
-                    votes += 1
-                    print("person    | the screens are the vote the session printed: signed", flush=True)
+                    votes += not moving
+                    moves += moving
+                    print(f"person    | the screens are the {'migration' if moving else 'vote'} "
+                          "the session printed: signed", flush=True)
                 else:
                     emu.press("right")
-                    t.check("Cancel" in emu.screen(), f"no Cancel after Sign vote: {emu.screen()}")
+                    t.check("Cancel" in emu.screen(), f"no Cancel after {sign}: {emu.screen()}")
                     answer(emu)
                     cancelled += 1
                     print(f"person    | the screens are not the vote expected: cancelled\n"
@@ -203,7 +208,8 @@ def main():
         if session.poll() is None:
             session.kill()
         emu.stop()
-    print(f"the session ended with status {status}: {votes} votes signed, {cancelled} cancelled, "
+    print(f"the session ended with status {status}: {votes} votes and {moves} "
+          f"migration{'' if moves == 1 else 's'} signed, {cancelled} cancelled, "
           f"{messages} messages approved, blind signing turned on {turned_on} time(s)")
     sys.exit(status)
 
