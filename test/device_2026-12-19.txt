@@ -1,0 +1,105 @@
+scripts/device_session.py on a Ledger Nano S Plus, 2026-12-19.
+Firmware 1.7.0 (target 0x33100004). App built from commit 6cdaa65, app.elf sha256
+8864c8a2551c9dcce478aca8d2c11b855c7d0ff40485059702db8f59c9ab0aa5, installed with
+scripts/device_install.sh. Host: WSL 2 (kernel 6.6.87.2), the device passed in by
+usbipd-win 5.3.0; ledgerblue 0.1.58, hidapi 0.15.0. The session was run in parts, each
+with the flags shown. What follows each heading is what the session printed, unchanged;
+our notes are in square brackets. For the hidraw part, hidapi's `hidraw` module was put
+in place of `hid` before ledgerblue loaded. A person answered every question on the
+device.
+
+== 13:16  device_session.py <tools> --votes 0 --migrations 0 --signatures 0   (hidapi's libusb backend)
+app version 0.0.1
+creating a bs03 key (account 0, tree 0): approve on the device
+   32 leaves, 7 s
+   64 leaves, 14 s
+   96 leaves, 21 s
+   128 leaves, 28 s
+   160 leaves, 36 s
+   192 leaves, 43 s
+   224 leaves, 50 s
+   256 leaves, 57 s
+key created in 57.5 s
+   a leaf: median 219.7 ms, 218.6 to 233.9; the last one, with the tree above: 967 ms
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+setting the first leaf to 0: approve on the device
+[session ended with status 0]
+
+== 13:18  device_session.py <tools> --votes 2 --migrations 1 --signatures 0   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+vote 1 of 2: the device has to show these screens, and nothing else
+      Review: Squads vote
+      Vote: Approve
+      Multisig: 7cQFzLAtVVCCiGWc3U71XtSiYaPBGhvgp5JpCsYQgFEb
+      Transaction: #1
+      Valid until: slot 400000000
+      Leaf: 0 of 256
+   if they do, answer "Sign vote"; if not, "Cancel"
+   leaf 0: 118 salts tried in 0.00 s, FINISH 148 ms, READ 55 ms, verified by both
+vote 2 of 2: the device has to show these screens, and nothing else
+      Review: Squads vote
+      Vote: Reject
+      Multisig: 7cQFzLAtVVCCiGWc3U71XtSiYaPBGhvgp5JpCsYQgFEb
+      Transaction: #2
+      Valid until: slot 400000001
+      Leaf: 1 of 256
+   if they do, answer "Sign vote"; if not, "Cancel"
+   leaf 1: 73 salts tried in 0.00 s, FINISH 148 ms, READ 54 ms, verified by both
+the next key: the device works out the public key of tree 1, a leaf at a time
+   97fdf0126581bc3f1e2e59b9366cf29f68dd835d57a6f118b2533c395ec5748bc3fd0735ebee7b16c5  (56.7 s)
+migration 1 of 1: the device has to show these screens, and nothing else
+      Review: Key migration
+      Account: CFhRzwESJaHagg97vbYWLHUJ1byR5zaMnYApUU36Q1yg
+      New key: This device, tree 1
+      Valid until: slot 400000002
+      Leaf: 2 of 256
+   if they do, answer "Sign migration"; if not, "Cancel"
+   leaf 2: 8 salts tried in 0.00 s, FINISH 149 ms, READ 54 ms, verified by both
+3 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 147.9 ms, 147.5 to 148.5
+   READ (the signature over USB): median 54.4 ms, 54.4 to 54.6
+   host search: median 1.1 ms, 1.0 to 1.5
+[session ended with status 0]
+
+== 13:20  device_session.py <tools> --votes 0 --migrations 0 --signatures 3   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 3: approve d2b3abbe92b0adfdb54e260d9749e5a8274d31eec420c37d6c96f3263c8bef2d on the device
+   refused: blind signing is off. On the device, go to "Blind signing" in the app's menu and press both buttons: it then says "Enabled".
+   Then press Enter here.
+START answered 0x6f00
+[session ended with status 1]
+[The person turned blind signing on, Enter was given at 13:21, the question was approved on the device, and no answer reached the host. The device then answered no command; at 13:35:56 it left USB and was back 22 seconds later, the app still open.]
+
+== 13:36  device_session.py <tools> --votes 0 --migrations 0 --signatures 3   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 3: approve d2b3abbe92b0adfdb54e260d9749e5a8274d31eec420c37d6c96f3263c8bef2d on the device
+[Approved on the device within 100 seconds; no answer reached the host. Stopped by hand at 13:40. The device then answered nothing, control requests included, until it was unplugged and plugged back in at 14:07.]
+
+== 14:09  device_session.py <tools> --votes 0 --migrations 0 --signatures 3   (hidapi's hidraw backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 3: approve d2b3abbe92b0adfdb54e260d9749e5a8274d31eec420c37d6c96f3263c8bef2d on the device
+   leaf 3: 12 salts tried in 0.00 s, FINISH 151 ms, READ 55 ms, verified by both
+signature 2 of 3: approve e16772bc51418d9e22fe3fadf5cf5af06e2234b4d3f6d953ec6fc1c4cc42d345 on the device
+   leaf 4: 12 salts tried in 0.00 s, FINISH 152 ms, READ 56 ms, verified by both
+signature 3 of 3: approve eb74907403b468bf130ef638622bf148986c7cb94124f037d16c693e656de641 on the device
+   leaf 5: 32 salts tried in 0.00 s, FINISH 150 ms, READ 56 ms, verified by both
+3 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 151.4 ms, 150.3 to 151.7
+   READ (the signature over USB): median 55.5 ms, 55.3 to 55.6
+   host search: median 1.2 ms, 1.2 to 1.4
+[session ended with status 0]
+
+== 14:33  device_session.py <tools> --votes 0 --migrations 0 --signatures 1   (hidapi's libusb backend)
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 1: approve 04ea06a715d48ba117f277728124bc2160e4fb8bff83930fc2b6476caa1dc150 on the device
+   leaf 6: 106 salts tried in 0.00 s, FINISH 152 ms, READ 57 ms, verified by both
+1 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 151.7 ms, 151.7 to 151.7
+   READ (the signature over USB): median 56.9 ms, 56.9 to 56.9
+   host search: median 1.4 ms, 1.4 to 1.4
+[session ended with status 0]

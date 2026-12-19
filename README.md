@@ -213,9 +213,43 @@ Every script runs on Linux (we use WSL) and prints its counts.
 The reference crates are built from source at pinned versions (`refgen/Cargo.toml`): crates.io
 for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draft.
 
+## On a Nano S Plus
+
+On 2026-12-19 the session (`scripts/device_session.py`) ran on a Nano S Plus, firmware 1.7.0,
+with the app built from this tree and installed with `scripts/device_install.sh`. A person
+answered each question on the device. `test/device_2026-12-19.txt` is what the session printed.
+
+| Step | On the device |
+|---|---|
+| A key: 256 leaves and the tree above them | 57.5 s; a leaf takes 220 ms (median) |
+| A Squads vote or a migration, once approved | FINISH in 148 ms (median of 3), the 1,037 bytes read in 54 ms |
+| The next key, before a migration | 56.7 s |
+| A message signed blind, once approved | FINISH in 150 to 152 ms (4 signatures), read in 55 to 57 ms |
+
+Two votes, a migration and four messages were signed at leaves 0 to 6, and every signature
+verifies with the C verifier and with Blueshift's crate. The votes and the migration were signed
+with "Blind signing" on Disabled; a plain message was refused then (0x6A93).
+
+**Two answers were lost, and we do not know why.** Twice, after a plain message was approved on
+the device, the answer never reached the host, and from then on no answer came for any command.
+The first time the device still took commands (a request sent again was shown on its screen)
+and answered control requests; about fourteen minutes later it left USB and was back within
+half a minute, without being unplugged, the app still open and answering. The second time it
+stopped answering control requests too, until it was unplugged. No leaf was lost: a leaf is
+reserved in flash before the answer leaves, and the same message asked again got the same one.
+
+After the device was plugged back in we could not make it happen again. The request that had
+been lost was answered. The session signed four messages, three through hidapi's hidraw backend
+and one through its libusb backend, the one both losses went through. Left idle for five
+minutes the device answered 15 questions of 15, and 24 of 24 with a question waiting on its
+screen for four minutes. The host was WSL, the device passed in by usbipd-win, and the app uses
+the firmware's USB stack: these runs do not tell the link, the firmware and the app apart. The
+emulator has not shown it.
+
 ## Not done yet
 
-- A run on a real device: timings, flash wear, and power actually cut during a signature.
+- The cause of the two answers lost on the device (above).
+- On a real device: flash wear, and power actually cut during a signature.
 - A readable display of anything but a Squads vote and a migration to the device's next key:
   other Squads instructions, a transfer, a migration to another device or scheme.
 - The rule that the last leaf signs only a migration to another key, for digests: a vote refuses
@@ -231,7 +265,7 @@ core/      the scheme, the leaf record, the reading of a Squads vote and of a ke
 app/       the Ledger app (Nano S Plus): seed, flash, screen, commands
 tools/     xmsstool: salt search, verification, public key
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
-test/      the desktop tests, and the published vectors
+test/      the desktop tests, the published vectors, and what a session on a device printed
 formal/    a TLA+ model of the leaf record
 demo/      a Squads multisig member that votes with the app's key (Rust, Python)
 scripts/   build and test scripts
@@ -252,8 +286,8 @@ Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_
 
 `scripts/device_install.sh` and `scripts/device_session.py` are for a session on a real
 Nano S Plus: a key, two Squads votes and a migration to read on the screen, then signatures of
-plain messages, with the time each step takes. They have not been run on one yet. The session
-has been rehearsed on the emulator (`scripts/device_rehearsal.sh`), which needs `ledgerblue` next
-to Speculos.
+plain messages, with the time each step takes. They were run on one on 2026-12-19 ("On a Nano S
+Plus" above). The session is also rehearsed on the emulator (`scripts/device_rehearsal.sh`),
+which needs `ledgerblue` next to Speculos.
 
 The Keccak permutation in `app/src/xkcp/` is from the eXtended Keccak Code Package (CC0).
