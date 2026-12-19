@@ -10,8 +10,8 @@ square brackets. A person answered the six questions on the device, and turned "
 signing" on before the three messages and off after them. The lines of the first three
 questions, the votes and the migration, were sent to them as the first one came up, and
 they said afterwards that the screens had shown those lines. For the messages, the first
-and last characters of each and its leaf were sent the same way; whether they were
-compared was not said.
+and last characters of each and its leaf were sent the same way; asked afterwards, they
+said those lines were right too.
 
 == 17:56  key --hidraw   [reads only; 22 runs that evening before the session, the same key and leaf each time]
 device at /dev/hidraw0

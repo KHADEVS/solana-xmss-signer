@@ -273,11 +273,11 @@ signing" being on Disabled, and the key stayed at leaf 13.
 
 The person then turned "Blind signing" on, and the session signed three plain messages at
 leaves 13 to 15, verified the same way: FINISH in 142 to 157 ms, the read in 52 to 57 ms.
-Whether the bytes on the screen were compared with the ones sent was not said. With the
-setting back on Disabled, a message was refused again. No answer was lost in any of these
-runs: what happened twice in the afternoon, after a plain message was approved, did not
-happen here, and its cause is still not known. `test/device_2026-12-19_host.txt` is what the
-programs printed.
+They had been sent the first and last characters of each message and its leaf, and, asked
+afterwards, say the screens showed them. With the setting back on Disabled, a message was
+refused again. No answer was lost in any of these runs: what happened twice in the afternoon,
+after a plain message was approved, did not happen here, and its cause is still not known.
+`test/device_2026-12-19_host.txt` is what the programs printed.
 
 ## Not done yet
 
