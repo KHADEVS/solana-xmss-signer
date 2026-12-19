@@ -28,6 +28,8 @@ run test_host_catches.sh
 run build_app.sh
 run test_emulator.sh
 run test_emulator_catches.sh
+run test_emulator_walk.sh
+run test_emulator_walk_catches.sh
 run device_rehearsal.sh
 run test_host_emulator.sh
 run test_host_catches.sh --emulator
