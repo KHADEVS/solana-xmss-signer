@@ -4,7 +4,7 @@ A hardware signer for Solana's stateful post-quantum keys. A Ledger app holds th
 and the leaf counter; the host does the one step a secure element is too slow for, and a Rust
 library ([host](host/README.md)) is that host.
 
-**Prototype. It runs in the Ledger emulator, and has had one session on a Nano S Plus
+**Prototype. It runs in the Ledger emulator, and has signed on one Nano S Plus, on one day
 ([below](#on-a-nano-s-plus)). Test keys only, never real funds.**
 
 ## Why
@@ -262,6 +262,17 @@ screen for four minutes. The host was WSL, the device passed in by usbipd-win, a
 the firmware's USB stack: these runs do not tell the link, the firmware and the app apart. The
 emulator has not shown it.
 
+**Through the Rust library.** Later the same day the library's own session
+(`host/examples/session.rs`) ran on the same device and the same key, every command going
+through the library and its hidraw transport. It signed two votes and a migration at leaves 10
+to 12, and each signature verifies with the C verifier, inside the library, and with
+Blueshift's crate. FINISH took 148 to 149 ms and the read 54 ms; the next key came out the
+same a third time, in 55.5 s. The person was sent the lines to expect as the first question
+came up, and says the screens showed them. A plain message was refused (0x6A93), "Blind
+signing" being on Disabled, and the key stayed at leaf 13. No answer was lost, but no plain
+message was signed in these runs, and that is where the two were lost.
+`test/device_2026-12-19_host.txt` is what the programs printed.
+
 ## Not done yet
 
 - The cause of the two answers lost on the device (above).
@@ -271,10 +282,10 @@ emulator has not shown it.
 - The rule that the last leaf signs only a migration to another key, for digests: a vote refuses
   the last leaf, a digest signed blind still takes it.
 - More than one key at a time.
-- A signature on a device through the Rust library. Its signatures were made by the app in the
-  emulator. On the Nano S Plus it has only read, through its own USB transport (Linux hidraw):
-  the app's name, its version and the key, which was the one of the session above. That session
-  went through `scripts/device_session.py`. There is no USB transport for Windows or macOS.
+- Through the Rust library on a device: a key created, a first leaf set, a message signed
+  blind. On the Nano S Plus it has read the key and signed two votes and a migration (above);
+  its other commands have run against the emulator only. It has no USB transport for Windows
+  or macOS.
 
 ## Layout
 
@@ -286,7 +297,7 @@ host/      the host's side as a Rust library: the app's commands, the salt searc
            signature checked before it is handed over
 tools/     xmsstool: salt search, verification, public key, from the command line
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
-test/      the desktop tests, the published vectors, and what a session on a device printed
+test/      the desktop tests, the published vectors, and what the sessions on a device printed
 formal/    a TLA+ model of the leaf record
 demo/      a Squads multisig member that votes with the app's key (Rust, Python)
 scripts/   build and test scripts

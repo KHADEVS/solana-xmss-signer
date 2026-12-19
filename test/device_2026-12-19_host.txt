@@ -1,0 +1,77 @@
+host/examples/session.rs and key.rs on a Ledger Nano S Plus, 2026-12-19.
+The device, the app and the key of device_2026-12-19.txt, later the same day: firmware
+1.7.0, app.elf sha256 8864c8a2551c9dcce478aca8d2c11b855c7d0ff40485059702db8f59c9ab0aa5,
+the key that session created, at leaf 10. Host: WSL 2 (kernel 6.6.87.2), the device
+passed in by usbipd-win 5.3.0. Every command went through the Rust library of host/
+(commit 424708c, release build) and its own hidraw transport: no ledgerblue, no hidapi,
+no xmsstool. `--tools` is for refgen alone, which checks each signature a second time.
+What follows each heading is what the program printed, unchanged; our notes are in
+square brackets. A person answered the three questions on the device. The lines of the
+three questions were sent to them as the first one came up, and they said afterwards
+that the screens had shown those lines.
+
+== 17:56  key --hidraw   [reads only; 22 runs that evening before the session, the same key and leaf each time]
+device at /dev/hidraw0
+"XMSS Signer" answers
+app version 0.0.1
+scheme       Blueshift 0.3
+account      0, tree 0
+public key   6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+next leaf    10 of 256: 246 left
+             the leaf below is signed: its request, asked again, gets it back
+
+== 17:56  session --hidraw --tools <tools> --votes 2 --migrations 1 --signatures 0
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+vote 1 of 2: the device has to show these screens, and nothing else
+      Review: Squads vote
+      Vote: Approve
+      Multisig: 7cQFzLAtVVCCiGWc3U71XtSiYaPBGhvgp5JpCsYQgFEb
+      Transaction: #11
+      Valid until: slot 400000010
+      Leaf: 10 of 256
+   if they do, answer "Sign vote"; if not, "Cancel"
+   leaf 10: 10 salts tried in 0.00 s, FINISH 148 ms, READ 54 ms, verified by both
+vote 2 of 2: the device has to show these screens, and nothing else
+      Review: Squads vote
+      Vote: Reject
+      Multisig: 7cQFzLAtVVCCiGWc3U71XtSiYaPBGhvgp5JpCsYQgFEb
+      Transaction: #12
+      Valid until: slot 400000011
+      Leaf: 11 of 256
+   if they do, answer "Sign vote"; if not, "Cancel"
+   leaf 11: 52 salts tried in 0.00 s, FINISH 149 ms, READ 54 ms, verified by both
+the next key: the device works out the public key of tree 1, a leaf at a time
+   97fdf0126581bc3f1e2e59b9366cf29f68dd835d57a6f118b2533c395ec5748bc3fd0735ebee7b16c5  (55.5 s)
+migration 1 of 1: the device has to show these screens, and nothing else
+      Review: Key migration
+      Account: CFhRzwESJaHagg97vbYWLHUJ1byR5zaMnYApUU36Q1yg
+      New key: This device, tree 1
+      Valid until: slot 400000012
+      Leaf: 12 of 256
+   if they do, answer "Sign migration"; if not, "Cancel"
+   leaf 12: 5 salts tried in 0.00 s, FINISH 148 ms, READ 54 ms, verified by both
+3 signatures, 1037 bytes each
+   FINISH (salt check, record, chains, path): median 148.1 ms, 147.7 to 149.0
+   READ (the signature over the link): median 54.3 ms, 54.2 to 54.4
+   host search: median 0.0 ms, 0.0 to 0.0
+[session ended with status 0 at 17:58:43]
+
+== key --hidraw   [after the session]
+device at /dev/hidraw0
+"XMSS Signer" answers
+app version 0.0.1
+scheme       Blueshift 0.3
+account      0, tree 0
+public key   6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+next leaf    13 of 256: 243 left
+             the leaf below is signed: its request, asked again, gets it back
+
+== 17:59  session --hidraw --tools <tools> --votes 0 --migrations 0 --signatures 1   [its input closed, "Blind signing" on Disabled]
+app version 0.0.1
+public key 6f8777313600d967b317e01fafecfb8085dd1ff7a6aee396574ab5a051fd5d26820b4aa5eb7de76a24
+signature 1 of 1: approve 516dc3fd42c36bf93c0ca1e375dba78a1e5d5e3154018d4d06b85b05a917d4a1 on the device
+   refused: blind signing is off. On the device, go to "Blind signing" in the app's menu and press both buttons: it then says "Enabled".
+   Then press Enter here.
+no answer: stopped with blind signing off
+[session ended with status 1 at once. key --hidraw then gave the same key, still at leaf 13.]
