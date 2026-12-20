@@ -87,6 +87,29 @@ only moves up.
 The same holds when the slot is given to another key: the app keeps one key and one record today,
 and a key that comes back to the slot is asked for its first leaf again.
 
+The two questions this rests on say what the person answers for. A first leaf of 0 gives up no
+leaf: what it asks is that the key has no past. As the emulator shows it:
+
+```
+Set the        first leaf
+First leaf     0 of 256
+Only if        this key has never signed
+Approve
+Reject
+```
+
+Above 0 the third line reads "Leaves below: will never sign". A key created where the slot holds
+one names the key that gives way:
+
+```
+Create         XMSS key
+Scheme         Blueshift 0.3
+Account        0, tree 1
+Replaces       Blueshift 0.3, account 0, tree 0
+Approve
+Reject
+```
+
 ## What the host can and cannot do
 
 The host picks the counter `c`, so it picks which accepted salt is used. Our reasoning on what
@@ -207,8 +230,8 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_migrate.sh` | The device's reading of a migration to another XMSS key against Vector's SDK. For 48 migrations (`test/migrate_cases.txt`, written and made again the same way), the C code finds the same hash of the new key, the same digest and the same message to sign from the 104 bytes a host sends and the new public key. Every one of those bytes, every byte of the key and the leaf reach the digest. The test fails on each of 11 changed cases. |
 | `scripts/test_sanitizers.sh [lives]` | The vector, vote, migration and state tests once more, built with AddressSanitizer and UndefinedBehaviorSanitizer: no report. The run fails on each of 5 faults planted in the core, each stopped by a sanitizer: a vote read one byte past its end, a buffer one short in the vote reader, in the scheme and in the record code, and a shift the wrong way. |
 | `scripts/test_fuzz.sh [seconds] [workers]` | The C code that reads what a host sends, under libFuzzer with the same two sanitizers (`test/fuzz`): the readers of a vote and of a migration, held to what the screen shows of them and to one digest per verdict, leaf, last slot, key and payer; the verifier of the three schemes, which accepts the signatures made for it and nothing changed from them; and `xmsstool`'s command line. Ten minutes each on 4 workers: 48.9 million, 6.8 million and 28.0 million inputs, nothing found. The run fails on each of 9 faults planted in that code. It needs clang and is not part of `test_all.sh`; the fuzzer draws its inputs, so two runs are not the same. |
-| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. Blind signing is off on a new install: a message and a Vector digest are refused and nothing is asked until the menu turns it on, the votes are signed with it off, and the setting survives a restart and a new key. The key of the next tree, worked out by the app a leaf a call, is the one that crate builds from the seed for that tree. A migration is shown in words and signed as Vector's digest of the transaction that moves the account to that key, computed apart from the app in code checked first against the SDK's answers; the signature holds for that account and that key and for no neighbour of them. Without the device's own next key, or after a restart, there is nothing to sign. The key's last leaf, which no vote takes, signs a migration. |
-| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 35 faults planted in the app, 10 of them in the vote, 8 in the migration and 3 in the blind-signing setting. |
+| `scripts/test_emulator.sh` | The app in Speculos, for the three schemes, against the scheme's own crate (Blueshift's two generations, Anza's draft): the key is the one the seed gives (derived again on the host, public key built by that crate), signatures verify with its verifier and equal its signer's output byte for byte, the screen shows what is signed, and the record holds through refusals and a restart. A first leaf of 0 is asked as one that the key must never have signed before, any other as one below which no leaf signs again; a key asked for where the slot holds one is shown the key that gives way, and a refusal leaves that key as it was. A Squads vote is shown in words and signed as Vector's digest of its transaction, which the test computes apart from the app, in code checked first against the SDK's answers; the signature holds for that vote and for no neighbour of it. Blind signing is off on a new install: a message and a Vector digest are refused and nothing is asked until the menu turns it on, the votes are signed with it off, and the setting survives a restart and a new key. The key of the next tree, worked out by the app a leaf a call, is the one that crate builds from the seed for that tree. A migration is shown in words and signed as Vector's digest of the transaction that moves the account to that key, computed apart from the app in code checked first against the SDK's answers; the signature holds for that account and that key and for no neighbour of them. Without the device's own next key, or after a restart, there is nothing to sign. The key's last leaf, which no vote takes, signs a migration. |
+| `scripts/test_emulator_catches.sh` | The emulator test fails on each of 39 faults planted in the app, 10 of them in the vote, 8 in the migration, 3 in the blind-signing setting and 4 in the questions of a new key and of a first leaf. |
 | `scripts/test_emulator_walk.sh` | The app in Speculos against a model of it (`emu_walk.py`): its rules written a second time, in a few lines. A random walk of 400 steps, the same for the same seed: commands a host may send and some it should not, in any order, with a Blueshift 0.3 key. Each is answered as the model says, and the device's key is read after it and compared with the model's, its next leaf and the state of its record. Every question is read on the screen, held against the model, and answered yes or no at random; the app is closed and opened again, blind signing turned over, the next key started again. Every signature that comes out verifies, with the C verifier and with Blueshift's crate, for the message and at the leaf the model says were approved. With seed 1: 1,799 commands, 151 questions, 24 signatures, 3 restarts. The walk keeps one key and stays below its last leaves: the test above covers a new key and the last leaf. |
 | `scripts/test_emulator_walk_catches.sh` | The walk fails on each of 8 faults planted in the app and in the record code: a second salt at a signed leaf, a reserved leaf given to another message, a refusal on screen that signs, a signature with no approval, a migration before the next key is whole, 32 bytes asked about with blind signing off, a request asked again that takes a new leaf, and a next key started again and still taken as whole. |
 | `scripts/device_rehearsal.sh` | The session written for a real device (`device_session.py`), run against the emulator through the same USB library, with a script in the person's place. It creates a key, signs two votes and a migration to the device's next key only if the screens are the ones the session printed, turns blind signing on when the session asks for it, and approves three messages shown in hex. Every signature verifies with the C verifier and with Blueshift's crate. With another vote expected than the one shown, the vote is cancelled on the device and the session stops. Last, what the session does not do unasked: given no first leaf it stops before it asks the device for a key, at a device that holds another key it stops too and that key stands where it stood, and `--replace` replaces it. It rehearses the session's code and measures nothing. |
@@ -225,9 +248,13 @@ for Blueshift 0.3, the commits named above for Blueshift 0.4 and for Anza's draf
 ## On a Nano S Plus
 
 On 2026-12-19 the session (`scripts/device_session.py`) ran on a Nano S Plus, firmware 1.7.0,
-with the app built from this tree and installed with `scripts/device_install.sh`. A person
-answered each question on the device. `test/device_2026-12-19.txt` is what the session
-printed, with our notes.
+with the app built from this tree as it stood that day and installed with
+`scripts/device_install.sh`. A person answered each question on the device.
+`test/device_2026-12-19.txt` is what the session printed, with our notes.
+
+Two questions have been reworded since: a first leaf of 0, and a key created where the slot
+holds one (both above). Nothing else in the app changed. The app with those two wordings has
+run in the emulator only: no person has read them on a device.
 
 | Step | On the device |
 |---|---|
@@ -286,6 +313,8 @@ after a plain message was approved, did not happen here, and its cause is still 
 ## Not done yet
 
 - The cause of the two answers lost on the device (above).
+- On a real device: the two questions reworded after the session (a first leaf of 0, a key
+  created over another), which only the emulator has shown.
 - On a real device: flash wear, and power actually cut during a signature.
 - A readable display of anything but a Squads vote and a migration to the device's next key:
   other Squads instructions, a transfer, a migration to another device or scheme.

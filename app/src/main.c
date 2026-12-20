@@ -511,6 +511,23 @@ UX_FLOW(ux_migrate_flow,
         &ux_sign_step,
         &ux_cancel_step);
 
+/* A key created where the slot holds one: a third line names the key that
+ * gives way. */
+UX_FLOW(ux_replace_flow,
+        &ux_review_step,
+        &ux_first_step,
+        &ux_second_step,
+        &ux_third_step,
+        &ux_approve_step,
+        &ux_reject_step);
+
+static int ask_replacing(void (*done)(bool approved))
+{
+    g_done = done;
+    ux_flow_init(0, ux_replace_flow, NULL);
+    return 0;
+}
+
 static int ask_vote(void (*done)(bool approved))
 {
     g_done = done;
@@ -554,6 +571,7 @@ static void create_approved(bool approved)
 
 static int create(const uint8_t *data)
 {
+    key_info_t held;
     uint8_t scheme = data[0];
     uint32_t account = rd32(data + 1);
 
@@ -572,6 +590,15 @@ static int create(const uint8_t *data)
     strlcpy(g_title[1], "Account", sizeof(g_title[1]));
     snprintf(g_text[1], sizeof(g_text[1]), "%u, tree %u", (unsigned) account,
              (unsigned) g.new_tree);
+    /* The slot holds one key and the record of one. The key in it gives way,
+     * and would have to be told its first leaf again: the person is told
+     * which key that is. */
+    if (key_read(&held)) {
+        strlcpy(g_title[2], "Replaces", sizeof(g_title[2]));
+        snprintf(g_text[2], sizeof(g_text[2]), "%s, account %u, tree %u",
+                 scheme_name(held.scheme), (unsigned) held.account, (unsigned) held.tree);
+        return ask_replacing(create_approved);
+    }
     return ask(create_approved);
 }
 
@@ -796,8 +823,15 @@ static int first(uint32_t leaf)
     strlcpy(g_title[0], "First leaf", sizeof(g_title[0]));
     snprintf(g_text[0], sizeof(g_text[0]), "%u of %u", (unsigned) leaf,
              (unsigned) (1u << p->height));
-    strlcpy(g_title[1], "Leaves below", sizeof(g_title[1]));
-    strlcpy(g_text[1], "will never sign", sizeof(g_text[1]));
+    if (leaf == 0) {
+        /* No leaf is given up at 0. What the person answers for is the key's
+         * past: one that has signed and starts at 0 signs at its leaves again. */
+        strlcpy(g_title[1], "Only if", sizeof(g_title[1]));
+        strlcpy(g_text[1], "this key has never signed", sizeof(g_text[1]));
+    } else {
+        strlcpy(g_title[1], "Leaves below", sizeof(g_title[1]));
+        strlcpy(g_text[1], "will never sign", sizeof(g_text[1]));
+    }
     return ask(first_approved);
 }
 

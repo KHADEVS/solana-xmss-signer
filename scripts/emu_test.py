@@ -78,6 +78,7 @@ SCHEMES = {
     "anza03": (2, 23, 18, 21, 4096, "Anza draft"),
 }
 LEAVES = 256
+ACCOUNT, TREE = 3, 1  # the key each scheme is run with
 XMSS_BRANCH = 0x584D5353
 
 checks = 0
@@ -464,6 +465,25 @@ def shown(screens, title):
     return text
 
 
+def create_shown(screens, scheme, account, tree, held):
+    """Whether the screens ask about creating this key and name the key that
+    gives way. `held` is the key in the slot as the screen names it (scheme,
+    account, tree), or None when the slot holds none: nothing is replaced."""
+    replaces = "" if held is None else "{},account{},tree{}".format(*held)
+    return (shown(screens, "Scheme") == scheme
+            and shown(screens, "Account").replace(" ", "") == f"{account},tree{tree}"
+            and shown(screens, "Replaces").replace(" ", "") == replaces.replace(" ", ""))
+
+
+def first_shown(screens, leaf):
+    """Whether the screens ask about this first leaf and say what the person
+    answers for: above 0 the leaves given up, at 0 the key's past."""
+    below, only_if = ("", "thiskeyhasneversigned") if leaf == 0 else ("willneversign", "")
+    return (shown(screens, "First leaf") == f"{leaf} of {LEAVES}"
+            and shown(screens, "Leaves below").replace(" ", "") == below
+            and shown(screens, "Only if").replace(" ", "") == only_if)
+
+
 # ---- the tools ------------------------------------------------------------
 
 
@@ -844,9 +864,12 @@ def run_migration(emu, tools, name, pk, ref_valid, ref_sign, source, account, tr
           "other; blind signing was off")
 
 
-def run_scheme(elf, tools, work, name, first_run):
+def run_scheme(elf, tools, work, name, held):
+    """`held` is the key the slot holds from the scheme before, as a screen
+    names it, or None on a new install."""
     scheme_id, n, plen, salt_len, max_trials, on_screen = SCHEMES[name]
-    account, tree = 3, 1
+    account, tree = ACCOUNT, TREE
+    first_run = held is None
     secret = device_secret(scheme_id, account, tree)
     blueshift = name in ("bs03", "bs04")
     print(f"== {name}")
@@ -862,7 +885,9 @@ def run_scheme(elf, tools, work, name, first_run):
 
         # A refusal on screen creates nothing.
         emu.send(INS_CREATE, bytes([scheme_id]) + be32(account) + be32(tree))
-        emu.answer("Create", approve=False)
+        screens = emu.answer("Create", approve=False)
+        check(create_shown(screens, on_screen, account, tree, held),
+              f"the question of a key to refuse: {screens}")
         _, sw = emu.recv()
         check(sw == "DENY", f"a refused creation answered {sw}")
         _, sw = emu.call(INS_LEAF)
@@ -873,6 +898,9 @@ def run_scheme(elf, tools, work, name, first_run):
         screens = emu.answer("Create")
         check(shown(screens, "Scheme") == on_screen, f"scheme on screen: {screens}")
         check(shown(screens, "Account") == f"{account}, tree {tree}", f"account on screen: {screens}")
+        # The key in the slot is the one that gives way, and the screen names it.
+        check(create_shown(screens, on_screen, account, tree, held),
+              f"the question of a key to create, where the slot holds {held}: {screens}")
         param, sw = emu.recv()
         check(sw == "OK" and len(param) == plen, f"CREATE answered {sw}")
         check(key_status(emu, n, plen) is None, "the key reads as ready before its tree is whole")
@@ -921,6 +949,16 @@ def run_scheme(elf, tools, work, name, first_run):
               and st["tree"] == tree, "KEY does not describe the key")
         check(st["record"] != 0, "a key just created already has a start")
 
+        # Another key asked for where this one stands: the screen names this
+        # one as the key that gives way, and a refusal leaves it in its place.
+        emu.send(INS_CREATE, bytes([scheme_id]) + be32(account) + be32(tree + 1))
+        screens = emu.answer("Create", approve=False)
+        check(create_shown(screens, on_screen, account, tree + 1, (on_screen, account, tree)),
+              f"the question of a key that would replace this one: {screens}")
+        _, sw = emu.recv()
+        check(sw == "DENY", f"a refused replacement answered {sw}")
+        check(key_status(emu, n, plen) == st, "a replacement refused on screen changed the key")
+
         # No start, no signature, and nothing asked on screen.
         _, sw = emu.call(INS_START, bytes(32))
         check(sw in ("NO_START", "RECORD_LOST"), f"START before FIRST answered {sw}")
@@ -929,6 +967,7 @@ def run_scheme(elf, tools, work, name, first_run):
 
         emu.send(INS_FIRST, be32(0))
         screens = emu.answer("Set the", approve=False)
+        check(first_shown(screens, 0), f"the question of a first leaf to refuse: {screens}")
         _, sw = emu.recv()
         check(sw == "DENY", "a refused FIRST")
         _, sw = emu.call(INS_START, bytes(32))
@@ -936,6 +975,8 @@ def run_scheme(elf, tools, work, name, first_run):
         emu.send(INS_FIRST, be32(0))
         screens = emu.answer("Set the")
         check(shown(screens, "First leaf") == f"0 of {LEAVES}", f"first leaf on screen: {screens}")
+        # At 0 no leaf is given up: the screen says what the person answers for.
+        check(first_shown(screens, 0), f"the question of a first leaf of 0: {screens}")
         data, sw = emu.recv()
         check(sw == "OK" and data == be32(0), f"FIRST answered {sw}")
 
@@ -1025,6 +1066,7 @@ def run_scheme(elf, tools, work, name, first_run):
         emu.send(INS_FIRST, be32(200))
         screens = emu.answer("Set the")
         check(shown(screens, "First leaf") == f"200 of {LEAVES}", "first leaf 200 on screen")
+        check(first_shown(screens, 200), f"the question of a first leaf of 200: {screens}")
         data, sw = emu.recv()
         check(sw == "OK" and data == be32(200), "FIRST 200")
         check(key_status(emu, n, plen)["next"] == 200, "the start did not move to 200")
@@ -1076,7 +1118,8 @@ def run_scheme(elf, tools, work, name, first_run):
 
         # The end of the key.
         emu.send(INS_FIRST, be32(LEAVES - 1))
-        emu.answer("Set the")
+        screens = emu.answer("Set the")
+        check(first_shown(screens, LEAVES - 1), f"the question of the last leaf as the first: {screens}")
         _, sw = emu.recv()
         check(sw == "OK", "FIRST 255")
         if name == "bs03":
@@ -1131,8 +1174,10 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     check_vote_model(os.path.join(here, "..", "test", "vote_cases.txt"))
     check_migration_model(os.path.join(here, "..", "test", "migrate_cases.txt"))
-    for i, name in enumerate(names):
-        run_scheme(elf, tools, work, name, first_run=(i == 0))
+    held = None
+    for name in names:
+        run_scheme(elf, tools, work, name, held)
+        held = (SCHEMES[name][-1], ACCOUNT, TREE)
     print(f"{checks} checks, 0 failures")
 
 

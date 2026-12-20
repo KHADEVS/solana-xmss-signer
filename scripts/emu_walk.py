@@ -274,10 +274,10 @@ def shown_right(ask, screens):
     if ask.kind == "create":
         scheme, account, tree = ask.shows
         names = {number: name for number, *_, name in t.SCHEMES.values()}
-        return (t.shown(screens, "Scheme") == names[scheme]
-                and t.shown(screens, "Account").replace(" ", "") == f"{account},tree{tree}")
+        # The walk's key is in the slot: it is the one a new key would replace.
+        return t.create_shown(screens, names[scheme], account, tree, (names[SCHEME], 0, 0))
     if ask.kind == "first":
-        return t.shown(screens, "First leaf") == f"{ask.leaf} of {t.LEAVES}"
+        return t.first_shown(screens, ask.leaf)
     if ask.kind == "vote":
         return "Squads vote" in " ".join(screens[0]) and t.vote_shown(screens, ask.shows, ask.leaf)
     if ask.kind == "migration":

@@ -17,6 +17,30 @@ DENY = "        io_send_sw(SW_DENY);\n        return;\n    }\n"
 # (what is wrong, text to find, text to put, schemes to run)
 FAULTS = [
     (
+        "a key created over another is not said to replace it",
+        "    if (key_read(&held)) {\n",
+        "    if (key_read(&held) && held.tree == g.new_tree) {\n",
+        ["bs03"],
+    ),
+    (
+        "the key said to give way is the one asked for",
+        "scheme_name(held.scheme), (unsigned) held.account, (unsigned) held.tree);\n",
+        "scheme_name(scheme), (unsigned) account, (unsigned) g.new_tree);\n",
+        ["bs03"],
+    ),
+    (
+        "a first leaf of 0 is asked like any other",
+        "    if (leaf == 0) {\n",
+        "    if (leaf == 0 && key.p == NULL) {\n",
+        ["bs03"],
+    ),
+    (
+        "a first leaf above 0 is asked as if it gave up nothing",
+        "    if (leaf == 0) {\n",
+        "    if (leaf <= 200) {\n",
+        ["bs03"],
+    ),
+    (
         "the screen shows another message than the one signed",
         "    hex(data, XS_MSG_LEN, g_text[0]);\n",
         "    hex(data, XS_MSG_LEN, g_text[0]);\n    g_text[0][63] = g_text[0][63] == '0' ? '1' : '0';\n",
