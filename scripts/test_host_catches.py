@@ -6,10 +6,10 @@
 
 Each entry below plants one fault in a copy of host/src and expects a test to
 fail. Without `--emulator` the test is `cargo test`, which needs no device,
-and the faults are those it can see. With it, the faults are the ones only
-the app can show: the copy's `checks` example is run against the emulator,
-with device_rehearsal.py as the person. A fault that gets through is a hole
-in the tests.
+and the faults are those it can see. With it, the copy's `checks` example is
+run against the emulator, with device_rehearsal.py as the person, and the
+faults are ones that run has to see. A fault that gets through is a hole in
+the tests.
 """
 import os
 import shutil
@@ -183,6 +183,48 @@ DESK = [
         "    fn exchange(&mut self, command: &[u8], patience: Duration) -> io::Result<Vec<u8>> {\n"
         "        self.drain()?;\n",
         "    fn exchange(&mut self, command: &[u8], patience: Duration) -> io::Result<Vec<u8>> {\n",
+    ),
+    (
+        "an answer of one byte is read as if it ended with a status word",
+        "device.rs",
+        "        if answer.len() < 2 {\n",
+        "        if answer.is_empty() {\n",
+    ),
+    (
+        "a key with bytes after it is taken",
+        "device.rs",
+        "        if answer.len() != 16 + scheme.public_key_len() {\n",
+        "        if answer.len() < 16 + scheme.public_key_len() {\n",
+    ),
+    (
+        "a signature's length said in one byte is read as two",
+        "device.rs",
+        "        if length.len() != 2 {\n",
+        "        if length.len() > 2 {\n",
+    ),
+    (
+        "the leaves of a new key are not counted",
+        "device.rs",
+        "            if answer.len() != 4 + n + if last { n } else { 0 } || be32(&answer) != done {\n",
+        "            if answer.len() != 4 + n + if last { n } else { 0 } {\n",
+    ),
+    (
+        "the leaves of the next key are not counted",
+        "device.rs",
+        "            if answer.len() != 4 + key_len || be32(&answer) != done {\n",
+        "            if answer.len() != 4 + key_len {\n",
+    ),
+    (
+        "a new key is not held against the root its leaves led to",
+        "device.rs",
+        "            || key.public_key != [root, parameter].concat()\n",
+        "",
+    ),
+    (
+        "a new key is not held against the tree asked for",
+        "device.rs",
+        "        if (key.scheme, key.account, key.tree) != (scheme, account, tree)\n",
+        "        if false\n",
     ),
 ]
 

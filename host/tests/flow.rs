@@ -1,11 +1,12 @@
 //! A signature from start to end, against a device that is a script: it
 //! holds the key of the published vectors and answers with one of their
-//! signatures, or with something wrong.
+//! signatures, or with something wrong. Last, against a device whose answers
+//! are changed at random.
 
-use std::{fs, io, path::PathBuf, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, fs, io, path::PathBuf, rc::Rc, time::Duration};
 
 use xmss_signer_host::{
-    Device, Error, LastLeaf, Record, Refusal, Scheme, Transport, Vote, APP_NAME,
+    Device, Error, Key, LastLeaf, Migration, Record, Refusal, Scheme, Transport, Vote, APP_NAME,
 };
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -30,10 +31,21 @@ enum Fault {
     Status(u16),
     /// START gets no answer.
     Silent,
+    /// START is answered with one byte: less than a status word.
+    NoStatus,
+    /// FINISH announces the signature's length in one byte.
+    ShortLength,
     /// At this leaf of the next key, a byte follows what NEXT answers.
     LongCount(u32),
+    /// At this leaf of the next key, NEXT counts the leaf before once more.
+    OtherCount(u32),
+    /// At this leaf of a new key, LEAF counts the leaf before once more.
+    OtherLeaf(u32),
+    /// The last leaf of a new key comes with another root than the key's.
+    OtherRoot,
 }
 
+#[derive(Clone)]
 struct Scripted {
     name: &'static str,
     public_key: Vec<u8>,
@@ -60,6 +72,8 @@ struct Scripted {
     /// The key NEXT works out, and how many of its leaves are done.
     next_key: Vec<u8>,
     next_done: u32,
+    /// How many leaves of a new key are done.
+    leaves_done: u32,
     /// Every command received.
     log: Vec<Vec<u8>>,
 }
@@ -123,6 +137,7 @@ impl Scripted {
             key_answer: None,
             next_key: (0..41).map(|i| 0xA0 ^ i).collect(),
             next_done: 0,
+            leaves_done: 0,
             log: Vec::new(),
         };
         (scripted, message)
@@ -166,12 +181,43 @@ impl Transport for Scripted {
                 key.extend_from_slice(&self.public_key);
                 answer(&key, 0x9000)
             }
+            (0xE0, 0x01) => answer(&[0, 0, 1], 0x9000),
+            (0xE0, 0x11) => {
+                // The new key's parameter: the public key is the root, then it.
+                self.leaves_done = 0;
+                answer(&self.public_key[23..], 0x9000)
+            }
+            (0xE0, 0x12) => {
+                self.leaves_done += 1;
+                let said = match self.fault {
+                    Fault::OtherLeaf(leaf) if leaf == self.leaves_done => leaf - 1,
+                    _ => self.leaves_done,
+                };
+                // The count, the leaf, and with the last leaf the root.
+                let mut data = [&said.to_be_bytes()[..], &[0x5A; 23]].concat();
+                if self.leaves_done == 256 {
+                    data.extend_from_slice(&self.public_key[..23]);
+                    if self.fault == Fault::OtherRoot {
+                        data[4 + 23] ^= 1;
+                    }
+                }
+                answer(&data, 0x9000)
+            }
+            (0xE0, 0x13) => {
+                let first = u32::from_be_bytes(command[5..9].try_into().unwrap());
+                self.next_leaf = self.next_leaf.max(first);
+                answer(&self.next_leaf.to_be_bytes(), 0x9000)
+            }
             (0xE0, 0x14) => {
                 if command[2] == 0 {
                     self.next_done = 0;
                 }
                 self.next_done += 1;
-                let mut data = self.next_done.to_be_bytes().to_vec();
+                let said = match self.fault {
+                    Fault::OtherCount(leaf) if leaf == self.next_done => leaf - 1,
+                    _ => self.next_done,
+                };
+                let mut data = said.to_be_bytes().to_vec();
                 if self.next_done == 256 {
                     data.extend_from_slice(&self.next_key);
                 }
@@ -183,6 +229,7 @@ impl Transport for Scripted {
             (0xE0, 0x20) => match self.fault {
                 Fault::Status(status) => answer(&[], status),
                 Fault::Silent => Err(io::Error::new(io::ErrorKind::TimedOut, "silent")),
+                Fault::NoStatus => Ok(vec![0x90]),
                 Fault::ShortSaltBase => {
                     answer(&[&self.leaf()[..], &self.salt_base[1..]].concat(), 0x9000)
                 }
@@ -197,6 +244,9 @@ impl Transport for Scripted {
                     Fault::OtherLength => 1036u16,
                     _ => 1037,
                 };
+                if self.fault == Fault::ShortLength {
+                    return answer(&length.to_be_bytes()[..1], 0x9000);
+                }
                 answer(&length.to_be_bytes(), 0x9000)
             }
             (0xE0, 0x22) => {
@@ -308,7 +358,14 @@ fn a_signature_that_does_not_verify_is_not_handed_over() {
 
 #[test]
 fn answers_that_are_not_the_apps_are_refused() {
-    for fault in [Fault::ShortPart, Fault::OtherLength, Fault::ShortSaltBase] {
+    let faults = [
+        Fault::ShortPart,
+        Fault::OtherLength,
+        Fault::ShortLength,
+        Fault::ShortSaltBase,
+        Fault::NoStatus,
+    ];
+    for fault in faults {
         let (scripted, message) = Scripted::new(fault);
         let mut device = Device::new(scripted);
         assert!(matches!(
@@ -442,6 +499,18 @@ fn a_device_without_a_key() {
     assert!(matches!(key_after(&late), Err(Error::Unexpected(_))));
     assert!(matches!(key_after(&[0, 0]), Err(Error::Unexpected(_))));
     assert!(matches!(key_after(&[]), Err(Error::Unexpected(_))));
+
+    // Nor is a key with a byte more or a byte less than its scheme's a key.
+    let whole = [&[1, 0][..], &[0; 14], &scripted.public_key].concat();
+    assert!(matches!(key_after(&whole), Ok(Some(_))));
+    assert!(matches!(
+        key_after(&[&whole[..], &[0]].concat()),
+        Err(Error::Unexpected(_))
+    ));
+    assert!(matches!(
+        key_after(&whole[..whole.len() - 1]),
+        Err(Error::Unexpected(_))
+    ));
 }
 
 /// The next key comes a leaf at a time: how many are done and, with the
@@ -471,6 +540,66 @@ fn the_next_key_leaf_by_leaf() {
         assert!(matches!(device.next_key(|_| ()), Err(Error::Unexpected(_))));
         assert_eq!(commands(device).len(), 1 + leaf as usize);
     }
+    // Nor is a count that is not the next leaf's.
+    let (scripted, _) = Scripted::new(Fault::OtherCount(3));
+    let mut device = Device::new(scripted);
+    assert!(matches!(device.next_key(|_| ()), Err(Error::Unexpected(_))));
+    assert_eq!(commands(device).len(), 1 + 3);
+}
+
+/// A new key comes a leaf at a time too, and is the key the device then says
+/// it holds.
+#[test]
+fn a_key_created_leaf_by_leaf() {
+    let (scripted, _) = Scripted::new(Fault::None);
+    let public_key = scripted.public_key.clone();
+    let mut device = Device::new(scripted);
+    let mut told = Vec::new();
+    let key = device
+        .create_key(Scheme::Blueshift03, 0, 0, |done| told.push(done))
+        .unwrap();
+    assert_eq!(key.public_key, public_key);
+    assert_eq!(told, (0..=256).collect::<Vec<u32>>());
+    // The scheme, the account and the tree; the 256 leaves; the key held.
+    let log = commands(device);
+    assert_eq!(log.len(), 258);
+    assert_eq!(log[0], [0xE0, 0x11, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert!(log[1..257]
+        .iter()
+        .all(|command| command[..] == [0xE0, 0x12, 0, 0, 0]));
+    assert_eq!(log[257], [0xE0, 0x10, 0, 0, 0]);
+
+    // A count that is not the next leaf's: not an answer of the app, and
+    // nothing follows it.
+    let (scripted, _) = Scripted::new(Fault::OtherLeaf(3));
+    let mut device = Device::new(scripted);
+    let created = device.create_key(Scheme::Blueshift03, 0, 0, |_| ());
+    assert!(matches!(created, Err(Error::Unexpected(_))));
+    assert_eq!(commands(device).len(), 1 + 3);
+
+    // The device then holds another key than the one its leaves led to, or
+    // the key of another tree than the one asked for.
+    let (scripted, _) = Scripted::new(Fault::OtherRoot);
+    let created = Device::new(scripted).create_key(Scheme::Blueshift03, 0, 0, |_| ());
+    assert!(matches!(created, Err(Error::Unexpected(_))));
+    let (scripted, _) = Scripted::new(Fault::None);
+    let created = Device::new(scripted).create_key(Scheme::Blueshift03, 0, 1, |_| ());
+    assert!(matches!(created, Err(Error::Unexpected(_))));
+}
+
+/// The first leaf goes to the device as four bytes and the key's next leaf
+/// comes back; the version is three bytes.
+#[test]
+fn the_first_leaf_and_the_version() {
+    let (scripted, _) = Scripted::new(Fault::None);
+    let mut device = Device::new(scripted);
+    assert_eq!(device.set_first_leaf(0x0102_0304).unwrap(), 0x0102_0304);
+    assert_eq!(device.version().unwrap(), (0, 0, 1));
+    let want: Vec<Vec<u8>> = vec![
+        vec![0xE0, 0x13, 0, 0, 4, 1, 2, 3, 4],
+        vec![0xE0, 0x01, 0, 0, 0],
+    ];
+    assert_eq!(commands(device), want);
 }
 
 /// A vote whose expected message is another transaction's: the device gets
@@ -511,4 +640,282 @@ fn another_transaction_is_not_put_to_the_device() {
     let log = commands(device);
     assert_eq!(log[1][..5], [0xE0, 0x20, 2, 0, 114]);
     assert_eq!(log[1][5..], vote.wire());
+}
+
+// ---------------------------------------------------------------------------
+// A device that answers anything: the scripted device behind a link that
+// changes answers at random. Whatever comes back, the library must not
+// panic, must send only well-formed commands, and must hand over no
+// signature but the real one and nothing else that is not in the bytes it
+// was answered.
+// ---------------------------------------------------------------------------
+
+/// xorshift64*: the same walk for the same seed.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        (0..n).map(|_| self.next() as u8).collect()
+    }
+}
+
+struct Changing {
+    device: Scripted,
+    rng: Rng,
+    /// How many answers in a thousand are changed.
+    per_mille: u64,
+    changed: u64,
+    /// The answer before this one, as the device gave it.
+    before: Vec<u8>,
+    /// The last answer to each instruction, as the library got it. A command
+    /// that got none has no entry.
+    said: Rc<RefCell<BTreeMap<u8, Vec<u8>>>>,
+}
+
+impl Transport for Changing {
+    fn exchange(&mut self, command: &[u8], patience: Duration) -> io::Result<Vec<u8>> {
+        assert!(command.len() >= 5, "a command of less than five bytes");
+        self.said.borrow_mut().remove(&command[1]);
+        let honest = self.device.exchange(command, patience)?;
+        let mut answer = honest.clone();
+        if self.rng.below(1000) < self.per_mille {
+            self.changed += 1;
+            match self.rng.below(11) {
+                // Cut short, the status word included.
+                0 => answer.truncate(self.rng.below(answer.len() as u64 + 1) as usize),
+                // Bytes too many, before the status word.
+                1 => {
+                    let extra = 1 + self.rng.below(300) as usize;
+                    let at = answer.len() - 2;
+                    answer.splice(at..at, self.rng.bytes(extra));
+                }
+                // One bit of the data.
+                2 if answer.len() > 2 => {
+                    let at = self.rng.below(answer.len() as u64 - 2) as usize;
+                    answer[at] ^= 1 << self.rng.below(8);
+                }
+                // Another status word.
+                3 => {
+                    let at = answer.len() - 2;
+                    answer[at..].copy_from_slice(&(self.rng.next() as u16).to_be_bytes());
+                }
+                // Other data altogether, of any length or of a likely one.
+                4 | 5 => {
+                    let most = if self.rng.below(2) == 0 { 400 } else { 70 };
+                    let length = self.rng.below(most) as usize;
+                    answer = [self.rng.bytes(length), vec![0x90, 0x00]].concat();
+                }
+                // The answer to the command before.
+                6 => answer = self.before.clone(),
+                // Four bytes of the data that could be a count or a length.
+                7 if answer.len() >= 6 => {
+                    let at = self.rng.below(answer.len() as u64 - 5) as usize;
+                    let number = match self.rng.below(4) {
+                        0 => [0xFF; 4],
+                        1 => [0; 4],
+                        2 => [0, 0, 1, 0],
+                        _ => (self.rng.next() as u32).to_be_bytes(),
+                    };
+                    answer[at..at + 4].copy_from_slice(&number);
+                }
+                8 => return Err(io::Error::new(io::ErrorKind::TimedOut, "silent")),
+                9 => answer = Vec::new(),
+                _ => answer = vec![0x90, 0x00],
+            }
+        }
+        self.before = honest;
+        self.said.borrow_mut().insert(command[1], answer.clone());
+        Ok(answer)
+    }
+}
+
+/// A key the library read, against the bytes it was answered: a key comes
+/// only from an answer of a key's exact shape.
+fn key_is_what_was_said(key: &Key, data: &[u8]) {
+    assert_eq!(
+        data.len(),
+        16 + key.scheme.public_key_len(),
+        "a key from an answer of another length"
+    );
+    assert_eq!(data[0], 1);
+    assert_eq!(Scheme::from_id(data[1]), Some(key.scheme));
+    assert_eq!(data[2..6], key.account.to_be_bytes());
+    assert_eq!(data[6..10], key.tree.to_be_bytes());
+    assert_eq!(data[11..15], key.next_leaf.to_be_bytes());
+    assert!(data[10] <= 2 && data[15] <= 2);
+    assert_eq!(data[16..], key.public_key[..]);
+}
+
+/// `XMSS_RANDOM_DEVICES` devices (2,000 unless set), the same ones for the
+/// same `XMSS_RANDOM_SEED`.
+#[test]
+fn a_device_that_answers_anything() {
+    let number = |name: &str, default: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(default)
+    };
+    let devices = number("XMSS_RANDOM_DEVICES", 2000);
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ number("XMSS_RANDOM_SEED", 1));
+
+    let (honest, message) = Scripted::new(Fault::None);
+    let leaf = u32::from_be_bytes(honest.leaf());
+    let vote = Vote {
+        member: [1; 32],
+        nonce: [2; 32],
+        multisig: [3; 32],
+        transaction: 7,
+        bump: 254,
+        reject: false,
+        valid_until: 123_456,
+    };
+    let migration = Migration {
+        account: [1; 32],
+        nonce: [2; 32],
+        payer: [4; 32],
+        valid_until: 123_456,
+    };
+    let (mut calls, mut changed, mut handed, mut refused) = (0u64, 0u64, 0u64, 0u64);
+    let (mut keys, mut created, mut next_keys) = (0u64, 0u64, 0u64);
+    let mut errors = BTreeMap::<String, u64>::new();
+
+    for round in 0..devices {
+        let said = Rc::new(RefCell::new(BTreeMap::new()));
+        let changing = Changing {
+            device: honest.clone(),
+            rng: Rng(rng.next() | 1),
+            per_mille: [0, 10, 60, 300, 1000][(round % 5) as usize],
+            changed: 0,
+            before: vec![0x90, 0x00],
+            said: said.clone(),
+        };
+        // Opened as a program would, or taken as it is.
+        let mut device = if round % 2 == 0 {
+            Device::new(changing)
+        } else {
+            match Device::open(changing) {
+                Ok(device) => device,
+                Err(_) => continue,
+            }
+        };
+        device.set_approval_patience(Duration::from_millis(5));
+        // The data of the last answer to an instruction: a result comes only
+        // from an answer, and from one that is not a refusal.
+        let answered = |instruction: u8| {
+            let said = said.borrow();
+            let answer = said
+                .get(&instruction)
+                .expect("a result from a command that got no answer");
+            assert!(answer.len() >= 2, "a result from less than a status word");
+            let (data, status) = answer.split_at(answer.len() - 2);
+            assert_eq!(status, [0x90, 0x00], "a result from a refusal");
+            data.to_vec()
+        };
+        for _ in 0..1 + rng.below(6) {
+            calls += 1;
+            let mut note = |error: Error| {
+                let text = format!("{error:?}");
+                let kind = text.split(['(', ' ', '{']).next().unwrap().to_string();
+                *errors.entry(kind).or_default() += 1;
+            };
+            match rng.below(12) {
+                0 => {
+                    if let Err(error) = device.app_name() {
+                        note(error);
+                    }
+                }
+                1 => match device.version() {
+                    Ok((major, minor, patch)) => assert_eq!(answered(0x01), [major, minor, patch]),
+                    Err(error) => note(error),
+                },
+                2 => match device.key() {
+                    Ok(Some(key)) => {
+                        keys += 1;
+                        key_is_what_was_said(&key, &answered(0x10));
+                        assert!(key.signing_leaves().len() <= 2);
+                    }
+                    Ok(None) => assert_eq!(answered(0x10), [0], "no key, from another answer"),
+                    Err(error) => note(error),
+                },
+                3 => match device.create_key(Scheme::Blueshift03, 0, 0, |_| ()) {
+                    Ok(key) => {
+                        created += 1;
+                        key_is_what_was_said(&key, &answered(0x10));
+                        let (parameter, last) = (answered(0x11), answered(0x12));
+                        assert_eq!(
+                            key.public_key,
+                            [&last[4 + 23..], &parameter[..]].concat(),
+                            "a new key that is not what its leaves led to"
+                        );
+                    }
+                    Err(error) => note(error),
+                },
+                4 => match device.set_first_leaf(rng.below(300) as u32) {
+                    Ok(next) => assert_eq!(answered(0x13), next.to_be_bytes()),
+                    Err(error) => note(error),
+                },
+                5 => match device.next_key(|_| ()) {
+                    Ok(next) => {
+                        next_keys += 1;
+                        assert_eq!(answered(0x14)[4..], next[..]);
+                    }
+                    Err(error) => note(error),
+                },
+                6 | 7 => match device.sign_message(&message) {
+                    Ok(signed) => {
+                        handed += 1;
+                        assert_eq!(
+                            signed.bytes, honest.signature,
+                            "a signature that is not the real one"
+                        );
+                        assert_eq!((signed.leaf, signed.message), (leaf, message));
+                        let verified =
+                            Scheme::Blueshift03.verify(&honest.public_key, &message, &signed.bytes);
+                        assert_eq!(verified, Some(leaf));
+                    }
+                    Err(error) => {
+                        refused += 1;
+                        note(error);
+                    }
+                },
+                // The scripted device holds one signature, of `message` as
+                // it is: nothing else it is asked for can come back signed.
+                other => {
+                    let result = match other {
+                        8 => device.sign_vector_digest(&message),
+                        9 => device.sign_vote(&vote),
+                        10 => {
+                            let expected = vote.reading(rng.below(258) as u32).unwrap().message;
+                            device.sign_vote_for(&vote, &expected)
+                        }
+                        _ if rng.below(2) == 0 => device.sign_migration(&migration),
+                        _ => device.sign_migration_for(&migration, &message),
+                    };
+                    note(result.expect_err("something else came back signed"));
+                }
+            }
+        }
+        changed += device.into_transport().changed;
+    }
+    println!(
+        "{devices} devices, {calls} calls, {changed} answers changed: {handed} real signatures \
+         handed over and {refused} refused, {keys} keys read, {created} created, {next_keys} next \
+         keys"
+    );
+    println!("errors by kind: {errors:?}");
+    // A run that changed nothing, or in which nothing got through, shows nothing.
+    assert!(changed > 100 && handed > 10 && refused > 10);
+    assert!(keys > 10 && created > 0 && next_keys > 0);
 }
