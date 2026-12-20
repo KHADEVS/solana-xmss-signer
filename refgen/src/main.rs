@@ -96,7 +96,7 @@ fn leaves_to_sign(seed_index: u32, full: bool) -> Vec<u32> {
 }
 
 fn unhex(s: &str) -> Vec<u8> {
-    assert!(s.len() % 2 == 0, "odd hex length");
+    assert!(s.len().is_multiple_of(2), "odd hex length");
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
@@ -137,9 +137,12 @@ fn answer_anza(args: &[String]) {
             let leaf: u64 = args[4].parse().expect("a leaf");
             let msg = unhex(&args[5]);
             let mut key = AnzaKey::resume(parameter, seed, leaf);
-            let Ok(sig) = key.sign(&msg) else { no("refused") };
+            let Ok(sig) = key.sign(&msg) else {
+                no("refused")
+            };
             let mut bytes = vec![0; AnzaSignature::LEN];
-            sig.to_bytes(&mut bytes).expect("a signature of the announced length");
+            sig.to_bytes(&mut bytes)
+                .expect("a signature of the announced length");
             println!("{}", hex(&bytes));
         }
         "verify" => {
@@ -148,7 +151,9 @@ fn answer_anza(args: &[String]) {
             assert!(pk.len() == 23 + 18, "a 41-byte public key");
             let root: [u8; 23] = pk[..23].try_into().unwrap();
             let parameter: [u8; 18] = pk[23..].try_into().unwrap();
-            let Ok(sig) = AnzaSignature::from_bytes(&unhex(&args[4])) else { no("invalid") };
+            let Ok(sig) = AnzaSignature::from_bytes(&unhex(&args[4])) else {
+                no("invalid")
+            };
             match AnzaPublicKey::new(parameter, root).verify(&msg, &sig) {
                 Ok(()) => println!("valid"),
                 Err(_) => no("invalid"),
@@ -164,7 +169,10 @@ fn answer(args: &[String]) {
     if scheme == "anza03" {
         return answer_anza(args);
     }
-    assert!(scheme == "bs03" || scheme == "bs04", "scheme is bs03, bs04 or anza03");
+    assert!(
+        scheme == "bs03" || scheme == "bs04",
+        "scheme is bs03, bs04 or anza03"
+    );
     let old = scheme == "bs03";
     match args[0].as_str() {
         "pk" => {
@@ -172,7 +180,10 @@ fn answer(args: &[String]) {
             if old {
                 println!("{}", hex(key_03(&seed).verifying_key().as_bytes()));
             } else {
-                println!("{}", hex(Tree04::from_seed(&seed).verifying_key().as_bytes()));
+                println!(
+                    "{}",
+                    hex(Tree04::from_seed(&seed).verifying_key().as_bytes())
+                );
             }
         }
         "sign" => {
@@ -182,7 +193,9 @@ fn answer(args: &[String]) {
             let salt = unhex(&args[5]);
             let sig = if old {
                 let salt: [u8; 21] = salt.try_into().expect("a 21-byte salt");
-                key_03(&seed).sign_at_with_salt(leaf, &msg, &salt).map(|s| s.as_bytes().to_vec())
+                key_03(&seed)
+                    .sign_at_with_salt(leaf, &msg, &salt)
+                    .map(|s| s.as_bytes().to_vec())
             } else {
                 Tree04::from_seed(&seed).sign_with_salt(leaf, &msg, &salt)
             };
@@ -204,7 +217,9 @@ fn answer(args: &[String]) {
                     pk.verify(&msg, &sig).ok().map(|()| sig.leaf())
                 })
             } else {
-                sx02::VerifyingKey::try_from(&pk[..]).ok().and_then(|pk| pk.verify(&msg, &sig).ok())
+                sx02::VerifyingKey::try_from(&pk[..])
+                    .ok()
+                    .and_then(|pk| pk.verify(&msg, &sig).ok())
             };
             match leaf {
                 Some(leaf) => println!("valid at leaf {leaf}"),
