@@ -19,6 +19,7 @@ run test_vote.sh
 run test_migrate.sh
 run test_state.sh 600
 run test_state_catches.sh
+run test_sanitizers.sh
 run build_tools.sh
 run test_tools.sh
 run test_reference.sh
