@@ -20,6 +20,7 @@
 
 #define LINE_MAX_LEN 16384
 #define MAX_SIG 2048
+#define SEED "hex:0101010101010101010101010101010101010101010101010101010101010101"
 
 static int failures;
 static int checks;
@@ -60,6 +61,17 @@ static long unhex(const char *s, uint8_t *out, size_t max)
     return (long) (n / 2);
 }
 
+/* Sets of our own, at the edges of what xmss_params_ok lets through. No
+ * project uses them. The smallest sizes, on a tree where a leaf number takes
+ * two bytes; the largest sizes, on the smallest tree; and the tallest tree,
+ * with the single chain that keeps its 65,536 leaves cheap. */
+static const xmss_params_t SMALLEST = {
+    XMSS_HASH_SHA256, 16, 1, 4, 16, 9, XMSS_MSG_ANZA, XMSS_KDF_ANZA, 120, 4096};
+static const xmss_params_t LARGEST = {
+    XMSS_HASH_KECCAK256, 32, 32, 32, 36, 1, XMSS_MSG_BLUESHIFT_04, XMSS_KDF_BLUESHIFT, 270, 65536};
+static const xmss_params_t TALLEST = {
+    XMSS_HASH_SHA256, 16, 4, 4, 1, 16, XMSS_MSG_BLUESHIFT_03, XMSS_KDF_BLUESHIFT, 9, 4096};
+
 static int profile(const char *name, xmss_params_t *out)
 {
     if (strcmp(name, "bs03") == 0) {
@@ -68,6 +80,12 @@ static int profile(const char *name, xmss_params_t *out)
         *out = XMSS_BLUESHIFT_04;
     } else if (strcmp(name, "anza03") == 0) {
         *out = XMSS_ANZA_DRAFT;
+    } else if (strcmp(name, "smallest") == 0) {
+        *out = SMALLEST;
+    } else if (strcmp(name, "largest") == 0) {
+        *out = LARGEST;
+    } else if (strcmp(name, "tallest") == 0) {
+        *out = TALLEST;
     } else {
         return 0;
     }
@@ -263,6 +281,7 @@ static void self_tests(void)
                                            0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
                                            0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad};
     uint8_t h[32], big[300], a[4] = {0x00, 0xff, 0xff, 0xfe}, b[4];
+    xmss_params_t prm;
     xh_ctx ctx;
     size_t i;
 
@@ -298,24 +317,118 @@ static void self_tests(void)
     check(b[0] == 0x01 && b[1] == 0x00 && b[2] == 0x00 && b[3] == 0x01, "salt carry", 0);
     xmss_salt_add(a, 4, 0, b);
     check(memcmp(a, b, 4) == 0, "salt plus zero", 0);
+
+    /* What a derivation does not give, it says so. */
+    memset(big, 0, sizeof(big));
+    prm = XMSS_ANZA_DRAFT;
+    check(!xmss_derive_parameter(&prm, big, h), "P derived where it is an input of its own", 0);
+    prm.kdf = XMSS_KDF_RAW;
+    check(!xmss_derive_parameter(&prm, big, h), "P derived from raw chain starts", 0);
+    check(!xmss_salt_base(&prm, big, big, 0, big, 32, h), "salt base from raw chain starts", 0);
 }
 
-/* Every byte of a signature and of a key matters. */
-static void tamper_test(const char *params)
+/* The parameter sets the code says it can run: each bound, and one step past it. */
+enum { F_HASH, F_N, F_PARAM, F_SALT, F_CHAINS, F_HEIGHT, F_MSG, F_KDF, F_TARGET, F_TRIALS };
+
+static xmss_params_t with(xmss_params_t p, int field, uint32_t value)
+{
+    uint8_t *bytes[] = {&p.hash,   &p.n,      &p.param_len, &p.salt_len,
+                        &p.chains, &p.height, &p.msg_hash,  &p.kdf};
+
+    if (field == F_TARGET) {
+        p.target = (uint16_t) value;
+    } else if (field == F_TRIALS) {
+        p.max_trials = value;
+    } else {
+        *bytes[field] = (uint8_t) value;
+    }
+    return p;
+}
+
+static void params_test(void)
+{
+    static const struct {
+        int field;
+        uint32_t value;
+        int ok;
+    } edges[] = {
+        {F_HASH, XMSS_HASH_SHA256, 1},  {F_HASH, XMSS_HASH_SHA256 + 1, 0},
+        {F_N, 15, 0},                   {F_N, 16, 1},
+        {F_N, XMSS_MAX_N, 1},           {F_N, XMSS_MAX_N + 1, 0},
+        {F_PARAM, 0, 0},                {F_PARAM, 1, 1},
+        {F_PARAM, XMSS_MAX_PARAM, 1},   {F_PARAM, XMSS_MAX_PARAM + 1, 0},
+        {F_SALT, 3, 0},                 {F_SALT, 4, 1},
+        {F_SALT, XMSS_MAX_SALT, 1},     {F_SALT, XMSS_MAX_SALT + 1, 0},
+        {F_CHAINS, 0, 0},               {F_CHAINS, 1, 1},
+        {F_CHAINS, XMSS_MAX_CHAINS, 1}, {F_CHAINS, XMSS_MAX_CHAINS + 1, 0},
+        {F_HEIGHT, 0, 0},               {F_HEIGHT, 1, 1},
+        {F_HEIGHT, XMSS_MAX_HEIGHT, 1}, {F_HEIGHT, XMSS_MAX_HEIGHT + 1, 0},
+        {F_MSG, XMSS_MSG_ANZA, 1},      {F_MSG, XMSS_MSG_ANZA + 1, 0},
+        {F_KDF, XMSS_KDF_RAW, 1},       {F_KDF, XMSS_KDF_RAW + 1, 0},
+        {F_TRIALS, 0, 0},               {F_TRIALS, 1, 1},
+        {F_TRIALS, 0xffffffff, 1},
+    };
+    /* A target that one chain can reach, so that the number of chains moves alone. */
+    xmss_params_t base = with(XMSS_BLUESHIFT_04, F_TARGET, XMSS_TOP), p;
+    size_t i;
+
+    check(xmss_params_ok(&XMSS_BLUESHIFT_03) && xmss_params_ok(&XMSS_BLUESHIFT_04) &&
+              xmss_params_ok(&XMSS_ANZA_DRAFT),
+          "parameters: a published set refused", 0);
+    check(xmss_params_ok(&SMALLEST) && xmss_params_ok(&LARGEST) && xmss_params_ok(&TALLEST),
+          "parameters: a set at the edges refused", 0);
+    for (i = 0; i < sizeof(edges) / sizeof(edges[0]); i++) {
+        p = with(base, edges[i].field, edges[i].value);
+        check(xmss_params_ok(&p) == edges[i].ok,
+              edges[i].ok ? "parameters: a value at its bound refused"
+                          : "parameters: a value past its bound accepted",
+              (long) i);
+    }
+    /* The digits of `chains` chains sum to 15 * chains at most. */
+    p = with(base, F_TARGET, 0);
+    check(xmss_params_ok(&p), "parameters: target 0 refused", 0);
+    p = with(base, F_TARGET, XMSS_MAX_CHAINS * XMSS_TOP);
+    check(xmss_params_ok(&p), "parameters: the highest target of 36 chains refused", 0);
+    p = with(base, F_TARGET, XMSS_MAX_CHAINS * XMSS_TOP + 1);
+    check(!xmss_params_ok(&p), "parameters: a target above what 36 chains reach accepted", 0);
+    p = with(with(base, F_CHAINS, 1), F_TARGET, XMSS_TOP + 1);
+    check(!xmss_params_ok(&p), "parameters: a target above what one chain reaches accepted", 0);
+
+    /* The tree as an array: the leaves first, the root last. */
+    p = with(base, F_HEIGHT, 1);
+    check(xmss_tree_nodes(&p) == 3 && xmss_tree_level(&p, 0) == 0 && xmss_tree_level(&p, 1) == 2,
+          "tree of 2 leaves: where its levels are", 0);
+    p = with(base, F_HEIGHT, XMSS_MAX_HEIGHT);
+    check(xmss_tree_nodes(&p) == 131071 && xmss_tree_level(&p, 0) == 0 &&
+              xmss_tree_level(&p, 1) == 65536 && xmss_tree_level(&p, 16) == 131070,
+          "tree of 65,536 leaves: where its levels are", 0);
+    printf("  parameter sets: %lu values at a bound or one step past it, each judged as expected\n",
+           (unsigned long) (sizeof(edges) / sizeof(edges[0])));
+}
+
+/* Every byte of a signature and of a key matters, and the salt search keeps
+ * to its bound. */
+static void tamper_test(const char *params, const char *kdf_name, const char *secret_spec,
+                        const char *param_spec, uint32_t leaf)
 {
     static uint8_t sig[MAX_SIG];
-    uint8_t msg[32], r0[XMSS_MAX_SALT], salt[XMSS_MAX_SALT], pk[64];
+    uint8_t msg[32], r0[XMSS_MAX_SALT], salt[XMSS_MAX_SALT], pk[64], x[XMSS_MAX_CHAINS];
+    uint8_t other[XMSS_MAX_N];
     const xmss_params_t *p = &key.prm;
+    xmss_params_t bounded;
     const uint8_t *root;
-    uint32_t c, leaf = 77;
+    uint32_t c, again = 0xffffffff, refused = 0;
     size_t len, i;
+    /* Another salt or another message gives the same digits once in
+     * 16^chains. With few chains that is a signature the scheme itself
+     * accepts, so those two changes are not judged there. */
+    int binds;
 
-    if (!load_key(params, "bs",
-                  "hex:0101010101010101010101010101010101010101010101010101010101010101",
-                  "derive")) {
+    if (!load_key(params, kdf_name, secret_spec, param_spec)) {
         check(0, "tamper: cannot load the key", 0);
         return;
     }
+    binds = p->chains >= 16;
     memset(msg, 0xa7, sizeof(msg));
     root = key.nodes + xmss_tree_level(p, p->height) * p->n;
     if (!xmss_salt_base(p, key.secret, key.param, leaf, msg, sizeof(msg), r0) ||
@@ -328,7 +441,17 @@ static void tamper_test(const char *params)
     check(len == xmss_sig_len(p), "tamper: signature length", 0);
     check(xmss_verify(p, root, key.param, msg, sizeof(msg), sig, len, NULL), "tamper: untouched",
           0);
+    /* The leaf number bit by bit: no other leaf, and no second way to write this one. */
+    for (i = 0; i < 32; i++) {
+        sig[i / 8] ^= (uint8_t) (1u << (i % 8));
+        check(!xmss_verify(p, root, key.param, msg, sizeof(msg), sig, len, NULL),
+              "tamper: flipped bit of the leaf number accepted", (long) i);
+        sig[i / 8] ^= (uint8_t) (1u << (i % 8));
+    }
     for (i = 0; i < len; i++) {
+        if (!binds && i >= 4 && i < (size_t) 4 + p->salt_len) {
+            continue;
+        }
         sig[i] ^= 1;
         check(!xmss_verify(p, root, key.param, msg, sizeof(msg), sig, len, NULL),
               "tamper: flipped signature byte accepted", (long) i);
@@ -342,14 +465,36 @@ static void tamper_test(const char *params)
               "tamper: flipped key byte accepted", (long) i);
         pk[i] ^= 1;
     }
-    msg[31] ^= 1;
-    check(!xmss_verify(p, root, key.param, msg, sizeof(msg), sig, len, NULL),
-          "tamper: other message accepted", 0);
-    msg[31] ^= 1;
+    if (binds) {
+        msg[31] ^= 1;
+        check(!xmss_verify(p, root, key.param, msg, sizeof(msg), sig, len, NULL),
+              "tamper: other message accepted", 0);
+        msg[31] ^= 1;
+    }
     check(!xmss_verify(p, root, key.param, msg, sizeof(msg), sig, len - 1, NULL),
           "tamper: short signature accepted", 0);
-    printf("  %s: counter %lu found the salt, %lu-byte signature, every flipped byte refused\n",
-           params, (unsigned long) c, (unsigned long) len);
+
+    /* The search tries the counters below the bound and no other. */
+    bounded = *p;
+    bounded.max_trials = c;
+    check(!xmss_search(&bounded, key.param, leaf, msg, sizeof(msg), r0, &again),
+          "search: a salt found though the bound stops before the first accepted one", 0);
+    bounded.max_trials = c + 1;
+    check(xmss_search(&bounded, key.param, leaf, msg, sizeof(msg), r0, &again) && again == c,
+          "search: the first accepted salt not found though it is below the bound", 0);
+
+    /* A salt the encoding refuses commits to no leaf. */
+    for (;; refused++) {
+        xmss_salt_add(r0, p->salt_len, refused, salt);
+        if (!xmss_codeword(p, key.param, leaf, salt, msg, sizeof(msg), x)) {
+            break;
+        }
+    }
+    check(!xmss_leaf_from_sig(p, key.param, leaf, salt, sig + 4 + p->salt_len, msg, sizeof(msg),
+                              other),
+          "a refused salt gives a leaf", 0);
+    printf("  %s: counter %lu found the salt, %lu-byte signature, every flipped byte%s refused\n",
+           params, (unsigned long) c, (unsigned long) len, binds ? "" : " outside the salt");
 }
 
 static int run_file(const char *path)
@@ -405,8 +550,12 @@ int main(int argc, char **argv)
         return 2;
     }
     self_tests();
-    tamper_test("bs03");
-    tamper_test("bs04");
+    params_test();
+    tamper_test("bs03", "bs", SEED, "derive", 77);
+    tamper_test("bs04", "bs", SEED, "derive", 77);
+    tamper_test("smallest", "anza", "hex:01010101010101010101010101010101", "hex:5a", 0x1a5);
+    tamper_test("largest", "bs", SEED, "derive", 1);
+    tamper_test("tallest", "bs", SEED, "derive", 0xa5c3);
     for (i = 1; i < argc; i++) {
         if (!run_file(argv[i])) {
             fprintf(stderr, "%s: no case could be read\n", argv[i]);

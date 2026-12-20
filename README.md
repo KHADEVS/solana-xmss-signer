@@ -197,7 +197,7 @@ Every script runs on Linux (we use WSL) and prints its counts.
 
 | Script | What it shows |
 |---|---|
-| `scripts/test_native.sh` | The C core against the 70 cases published by the two projects (`test/vectors`): 24 signatures reproduced byte for byte (8 per scheme, the Anza ones from `solana-xmss` PR #2), 46 verification verdicts, and every flipped byte of a signature or key refused. |
+| `scripts/test_native.sh` | The C core against the 70 cases published by the two projects (`test/vectors`): 24 signatures reproduced byte for byte (8 per scheme, the Anza ones from `solana-xmss` PR #2), 46 verification verdicts, and every flipped byte of a signature or key refused. The check of a parameter set is held to each of its bounds and to one step past it, and the salt search to its bound. Three sets of our own at the edges of what that check lets through (the smallest sizes, the largest ones, a tree of 65,536 leaves) sign and verify. |
 | `scripts/test_reference.sh [--full]` | The C core against Blueshift's crates built from source, on fresh seeds; `--full` covers all 256 leaves of a key. |
 | `scripts/test_state.sh [lives]` | The leaf record under a random host, on a simulated flash that loses power before, during and after writes (seven outcomes) and loses pages at rest. |
 | `scripts/test_state_catches.sh` | The state test fails on each of 12 faults planted in the record code. |
