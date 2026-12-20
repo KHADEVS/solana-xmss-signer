@@ -453,11 +453,89 @@ static void life(int faults)
     }
 }
 
+/* ---- a key without a record ------------------------------------------- */
+
+/* A key that signs nothing is told which of two things happened: its slot
+ * holds no record of it, so it was never told where to start, or a record
+ * was there and is damaged. The second must not pass for the first: the
+ * person would start a key that has signed at leaf 0 again. The lives above
+ * take the two for one, so they are told apart here, with no randomness.
+ * The flash is left blank, as the first life expects it. */
+
+/* A load that gives no record says which of the two it is, and leaves nothing
+ * in the record it was to fill: the app answers a host from it. */
+static int no_record(int state)
+{
+    static const xs_record_t none = {0};
+    xs_record_t rec;
+
+    memset(&rec, 0xee, sizeof(rec));
+    return xs_load(&key, &rec) == state && memcmp(&rec, &none, sizeof(rec)) == 0;
+}
+
+static void no_record_or_lost(void)
+{
+    xs_key_t other;
+    xs_record_t rec, whole;
+    size_t bit;
+    int copy;
+
+    memset(secret, 0x11, sizeof(secret));
+    xmss_derive_parameter(P, secret, param);
+    key.p = P;
+    key.secret = secret;
+    key.param = param;
+    memset(key.id, 0x0a, sizeof(key.id));
+    other = key;
+    memset(other.id, 0x0b, sizeof(other.id));
+
+    memset(flash, 0, sizeof(flash));
+    expect(no_record(XS_NO_START), "a slot never written was not read as one");
+    for (copy = 0; copy < 2; copy++) {
+        /* One copy damaged: the other is the record, and the damage is repaired. */
+        expect(xs_set_start(&key, 5) == XS_OK, "a start could not be set");
+        memset(&flash[copy], 0xff, sizeof(xs_record_t));
+        expect(xs_load(&key, &rec) == XS_OK && rec.next_leaf == 5 &&
+                   memcmp(&flash[0], &flash[1], sizeof(xs_record_t)) == 0,
+               "one damaged copy lost the record, or was not repaired");
+        /* One bit is enough to damage a copy, whichever bit it is. With the
+         * other copy erased, a record is lost: nothing says which leaves it
+         * had spent. */
+        whole = flash[copy];
+        memset(&flash[1 - copy], 0, sizeof(xs_record_t));
+        for (bit = 0; bit < 8 * sizeof(xs_record_t); bit++) {
+            flash[copy] = whole;
+            ((uint8_t *) &flash[copy])[bit / 8] ^= (uint8_t) (1u << (bit % 8));
+            expect(no_record(XS_RECORD_LOST),
+                   "a copy with one bit changed was believed, or passed for no record");
+        }
+        /* And one bit set is enough for a copy not to pass for one never written. */
+        for (bit = 0; bit < 8 * sizeof(xs_record_t); bit++) {
+            memset(&flash[copy], 0, sizeof(xs_record_t));
+            ((uint8_t *) &flash[copy])[bit / 8] = (uint8_t) (1u << (bit % 8));
+            expect(no_record(XS_RECORD_LOST),
+                   "a copy with one bit set passed for one never written");
+        }
+    }
+    memset(flash, 0xff, sizeof(flash));
+    expect(no_record(XS_RECORD_LOST), "two damaged copies passed for no record");
+    /* The record of another key, whole: the slot has changed hands, and this
+     * key has no record. */
+    memset(flash, 0, sizeof(flash));
+    expect(xs_set_start(&other, 9) == XS_OK && xs_load(&other, &rec) == XS_OK && rec.next_leaf == 9,
+           "another key could not be given a start");
+    expect(no_record(XS_NO_START), "another key's record was not read as no record");
+
+    memset(flash, 0, sizeof(flash));
+    writes = 0;
+}
+
 int main(int argc, char **argv)
 {
     long lives = argc > 1 ? atol(argv[1]) : 600;
     int k;
 
+    no_record_or_lost();
     for (life_no = 0; life_no < lives; life_no++) {
         life((int) (life_no % 3));
     }

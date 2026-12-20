@@ -86,6 +86,36 @@ FAULTS = [
         "                (best < 0 || copy[i].seq > copy[best].seq)) {",
         "            if ((best < 0 || copy[i].seq > copy[best].seq)) {",
     ),
+    (
+        "the check leaves the first byte of a record out",
+        "    for (i = 0; i < offsetof(xs_record_t, check); i++) {\n",
+        "    for (i = 1; i < offsetof(xs_record_t, check); i++) {\n",
+    ),
+    (
+        "a record that is damaged passes for a slot never written",
+        "        return damaged ? XS_RECORD_LOST : XS_NO_START;\n",
+        "        return XS_NO_START;\n",
+    ),
+    (
+        "a slot never written is read as a record lost",
+        "    return any == 0;\n",
+        "    return 0;\n",
+    ),
+    (
+        "a copy with bytes left in it is read as never written",
+        "        any |= b[i];\n",
+        "",
+    ),
+    (
+        "a copy whose first byte alone is written is read as never written",
+        "    for (i = 0; i < sizeof(*rec); i++) {\n",
+        "    for (i = 1; i < sizeof(*rec); i++) {\n",
+    ),
+    (
+        "a load that gives no record leaves what was in the caller's",
+        "    memset(rec, 0, sizeof(*rec));\n",
+        "",
+    ),
 ]
 
 
