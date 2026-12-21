@@ -76,7 +76,7 @@ void sv_digest(const sv_vote_t *vote, uint32_t leaf, uint8_t digest[SV_DIGEST_LE
 {
     /* Squads' vote has three accounts, the member second, and nothing
      * follows it. */
-    static const vx_shape_t SHAPE = {3, 1, VOTE_DATA, 0};
+    static const vx_shape_t SHAPE = {3, 1, VOTE_DATA, 0, 0};
     xh_ctx h;
     uint8_t proposal[SV_ADDRESS_LEN];
 

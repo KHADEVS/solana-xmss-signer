@@ -36,7 +36,7 @@
  * chain refuses.
  *
  * Addresses of the programs, lengths and instruction numbers are those of
- * Vector 0.2.0-rc.1 and vector-xmss 0.1.0-rc.1 (key scheme "Blueshift 0.3"),
+ * Vector 0.2.0-rc.2 and vector-xmss 0.1.0-rc.2 (key scheme "Blueshift 0.3"),
  * and of the Squads v4 program on mainnet. The test compares every digest
  * with the one Vector's SDK makes.
  */

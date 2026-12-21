@@ -1,10 +1,10 @@
 /* What every transaction the device reads has in common: see vector_parts.h. */
 #include "vector_parts.h"
 
-/* vectorcLBXJ2TuoKuUygkEi6FWqvBnbHDEDWoYamfjV */
+/* vector6ET6FCE7SuVSX4sySruk7LmVKbgrHKfGZMeny */
 const uint8_t VX_VECTOR[VX_ADDRESS_LEN] = {
-    0x0d, 0xbe, 0x51, 0x92, 0xfc, 0x88, 0x97, 0x35, 0x6e, 0x93, 0xce, 0x42, 0x4c, 0x2e, 0x60, 0xbf,
-    0xd1, 0x24, 0x57, 0xb9, 0xbc, 0x8d, 0x49, 0x1a, 0x8d, 0xb6, 0x9c, 0x6a, 0x1a, 0x43, 0x27, 0x48};
+    0x0d, 0xbe, 0x51, 0x92, 0xfb, 0xa9, 0xe4, 0x47, 0xd5, 0x77, 0xd5, 0x57, 0x51, 0x3c, 0x49, 0xce,
+    0xb8, 0xa1, 0x56, 0x09, 0xde, 0xa3, 0x44, 0xe2, 0xb3, 0x5e, 0xa8, 0xb5, 0x67, 0x12, 0xc2, 0x9e};
 
 /* xmssJw63Hfa9EfEjaWf4ukGsBp2XNRYoMeyxQb1HmFt */
 const uint8_t VX_XMSS_VERIFIER[VX_ADDRESS_LEN] = {
@@ -26,14 +26,21 @@ static const uint8_t INSTRUCTIONS[VX_ADDRESS_LEN] = {
 #define ADVANCE_DATA 9 /* its number, the last slot */
 /* The Passthrough's, before the data of the instruction it runs: its number,
  * 1 signer, as its vector account, 1 instruction; that instruction's number
- * of accounts, 1 of them signs, which one, the length of its data. */
-#define PASSTHROUGH_HEAD (4 + 3 + 2)
+ * of accounts, how many of them sign, which ones, the length of its data. */
+#define PASSTHROUGH_HEAD(signing) (4 + 2 + (signing) + 2)
 
 /* The Passthrough's accounts before those of the instruction it runs: the
  * sysvar, the vector account, the program that is run. */
 #define PASSTHROUGH_OWN 3
 
 #define INSTRUCTION_LEN(accounts, data) (2 + 33 * (accounts) + 32 + 2 + (data))
+
+/* The accounts that sign the instruction the Passthrough runs: the vector
+ * account, and whoever pays if the instruction has it sign. */
+static uint8_t signing(const vx_shape_t *shape)
+{
+    return shape->payer ? 2 : 1;
+}
 
 void vx_put8(xh_ctx *h, uint8_t v)
 {
@@ -67,6 +74,7 @@ void vx_begin(xh_ctx *h, const vx_shape_t *shape, const uint8_t account[VX_ADDRE
     uint32_t next = leaf + 1;
     uint16_t count = (uint16_t) (3 + shape->after);
     uint16_t accounts = (uint16_t) (PASSTHROUGH_OWN + shape->accounts);
+    uint16_t head = (uint16_t) PASSTHROUGH_HEAD(signing(shape));
     /* Where each instruction starts, after the count and these very numbers. */
     uint16_t at = (uint16_t) (2 + 2 * count);
 
@@ -78,7 +86,7 @@ void vx_begin(xh_ctx *h, const vx_shape_t *shape, const uint8_t account[VX_ADDRE
     at = (uint16_t) (at + INSTRUCTION_LEN(2, ADVANCE_DATA));
     vx_put16(h, at);
     if (shape->after) {
-        at = (uint16_t) (at + INSTRUCTION_LEN(accounts, PASSTHROUGH_HEAD + shape->data));
+        at = (uint16_t) (at + INSTRUCTION_LEN(accounts, head + shape->data));
         vx_put16(h, at);
     }
 
@@ -114,14 +122,19 @@ void vx_begin(xh_ctx *h, const vx_shape_t *shape, const uint8_t account[VX_ADDRE
 void vx_run(xh_ctx *h, const vx_shape_t *shape)
 {
     xh_update(h, VX_VECTOR, VX_ADDRESS_LEN);
-    vx_put16(h, (uint16_t) (PASSTHROUGH_HEAD + shape->data));
+    vx_put16(h, (uint16_t) (PASSTHROUGH_HEAD(signing(shape)) + shape->data));
     vx_put8(h, VECTOR_PASSTHROUGH);
     vx_put8(h, 1); /* one signer */
     vx_put8(h, 0); /* as its vector account, not its system address */
     vx_put8(h, 1); /* one instruction */
     vx_put8(h, shape->accounts);
-    vx_put8(h, 1); /* one of them signs */
+    /* Those of them that sign, in order: the vector account, by Vector's
+     * hand, and whoever pays, by its own on the transaction. */
+    vx_put8(h, signing(shape));
     vx_put8(h, shape->signer);
+    if (shape->payer) {
+        vx_put8(h, shape->payer);
+    }
     vx_put16(h, shape->data);
 }
 

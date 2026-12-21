@@ -65,18 +65,21 @@ void vm_key_hash(const uint8_t public_key[VM_PUBLIC_KEY_LEN], uint8_t hash[VM_DI
 void vm_digest(const vm_migration_t *migration, const uint8_t public_key[VM_PUBLIC_KEY_LEN],
                uint32_t leaf, uint8_t digest[VM_DIGEST_LEN])
 {
-    /* Migrate has two accounts, the account first, and Initialize follows. */
-    static const vx_shape_t SHAPE = {2, 0, MIGRATE_DATA, 1};
+    /* Migrate has four accounts, the account first and who pays third, and
+     * both sign it. Initialize follows. */
+    static const vx_shape_t SHAPE = {4, 0, MIGRATE_DATA, 1, 2};
     xh_ctx h;
     uint8_t key_hash[VM_DIGEST_LEN];
 
     vm_key_hash(public_key, key_hash);
     vx_begin(&h, &SHAPE, migration->account, leaf, migration->valid_until);
-    /* The Migrate: Vector, then the account, which signs, and the verifier
-     * of the new key. */
+    /* The Migrate: Vector, then the account, which signs, the verifier of
+     * the new key, who pays, and the system program. */
     vx_put_account(&h, VX_READ_ONLY, VX_VECTOR);
     vx_put_account(&h, VX_WRITABLE, migration->account);
     vx_put_account(&h, VX_READ_ONLY, VX_XMSS_VERIFIER);
+    vx_put_account(&h, VX_PAYER, migration->payer);
+    vx_put_account(&h, VX_READ_ONLY, SYSTEM);
     vx_run(&h, &SHAPE);
     vx_put8(&h, VECTOR_MIGRATE);
     vx_put16(&h, XMSS_STATE_LEN);

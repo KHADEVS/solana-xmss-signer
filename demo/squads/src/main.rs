@@ -77,8 +77,8 @@ const SOL: u64 = 1_000_000_000;
 /// bytes are final: last deployed in slot 302,582,236.
 const SQUADS_SHA256: &str = "dec8d3e0fae58c7c8f2416e5f67c25e673f047afd6dd2bba4a47e0b29a01d34c";
 /// Blueshift's build of the XMSS verifier: `tests/verifiers/xmss.so` of
-/// blueshift-gg/vector at 43158f4, the artifact of vector-xmss's CI.
-const VERIFIER_SHA256: &str = "4101a39df21b5155ade468b9f4138c38350b8f55e1c06afb1f1aa83869c1370f";
+/// blueshift-gg/vector at a4b38f5, their build of vector-xmss 0.1.0-rc.2.
+const VERIFIER_SHA256: &str = "f2d4698d17bc5f03e9aeb4a42718e4fdca3c62e5de9cecea307b16e019c97bd8";
 
 /// Slots a signed vote stays valid for: about a minute.
 const VALID_FOR: u64 = 150;
@@ -640,8 +640,9 @@ fn prepare_vote(
     check(leaf >= lowest, "the device is behind the chain's leaf");
     let valid_until = chain.slot() + VALID_FOR;
     let options = Options {
-        valid_until: Some(valid_until),
-        ..Options::default()
+        before: &[],
+        after: &[],
+        valid_until,
     };
     let approval = member.at(nonce, Leaf(leaf));
     let prepared = prepare(
@@ -858,7 +859,7 @@ fn main() {
         meta["upgrade_authority"].as_str().unwrap_or("none"),
     );
     println!(
-        "   Vector          {}  vector-testing 0.2.0-rc.1",
+        "   Vector          {}  vector-testing 0.2.0-rc.2",
         vector_signer::ID
     );
     println!("   XMSS verifier   {}  Blueshift's build", vector_xmss::ID);
@@ -919,7 +920,10 @@ fn main() {
     chain.send(&payer, &grants).expect("the keys are funded");
 
     let mut units = 0;
-    for initialize in member.initialize(&payer) {
+    let initializes = member
+        .initialize(&payer)
+        .expect("an XMSS key Vector's SDK creates an account for");
+    for initialize in initializes {
         units += chain
             .send(&payer, &[initialize])
             .expect("the account is created");
@@ -1336,14 +1340,16 @@ fn main() {
     // which the account signs, and after it the Initialize that brings the
     // key, in one transaction.
     let migration = |key: [u8; PUBLIC_KEY_LEN]| {
-        let instructions = member.migrate(&relayer, &Xmss::new(key));
+        let instructions = member
+            .migrate(&relayer, &Xmss::new(key))
+            .expect("an XMSS key Vector's SDK migrates to");
         let [migrate, initialize] = &instructions[..] else {
             panic!("an XMSS key takes one Initialize");
         };
         let options = Options {
+            before: &[],
             after: std::slice::from_ref(initialize),
-            valid_until: Some(valid_until),
-            ..Options::default()
+            valid_until,
         };
         prepare(
             &[member.at(nonce, Leaf(leaf))],

@@ -32,6 +32,15 @@ fn bytes(case: u32, what: &str) -> [u8; 32] {
         .into()
 }
 
+/// An address for `what` of case `case` that a key can sign a transaction
+/// for: Vector's SDK prepares none whose payer is off the curve.
+fn signer(case: u32, what: &str) -> Address {
+    (0u32..)
+        .map(|attempt| Address::from(bytes(case, &format!("{what}, attempt {attempt}"))))
+        .find(Address::is_on_curve)
+        .expect("an address on the curve")
+}
+
 fn number(case: u32, what: &str) -> u64 {
     u64::from_le_bytes(*bytes(case, what).first_chunk().unwrap())
 }
@@ -51,7 +60,7 @@ pub fn print(cases: u32) {
         let member = VectorKey::new(Xmss::new(public_key(case, "key")));
         let nonce = bytes(case, "nonce");
         let multisig = Address::from(bytes(case, "multisig"));
-        let payer = Address::from(bytes(case, "payer"));
+        let payer = signer(case, "payer");
 
         // The edges first, then anything. A vote that never expires is not
         // one the device signs: the last slot stays below Vector's "never".
@@ -82,8 +91,9 @@ pub fn print(cases: u32) {
         };
         let instruction = squads::vote(name, &multisig, &member.address(), &proposal);
         let options = Options {
-            valid_until: Some(valid_until),
-            ..Options::default()
+            before: &[],
+            after: &[],
+            valid_until,
         };
         let prepared = prepare(
             &[member.at(nonce, Leaf(leaf))],
@@ -123,7 +133,7 @@ pub fn print_migrations(cases: u32) {
         let account = VectorKey::new(Xmss::new(public_key(case, "migration, key")));
         let new_key = public_key(case, "migration, new key");
         let nonce = bytes(case, "migration, nonce");
-        let payer = Address::from(bytes(case, "migration, payer"));
+        let payer = signer(case, "migration, payer");
 
         // The edges first, then anything. A key's last leaf is the one meant
         // for its migration.
@@ -141,14 +151,16 @@ pub fn print_migrations(cases: u32) {
         // The `Migrate`, and in the same transaction the `Initialize` that
         // brings the key, as Vector's Readme asks: a key the verifier
         // refuses then fails both, and the account keeps the key it has.
-        let instructions = account.migrate(&payer, &Xmss::new(new_key));
+        let instructions = account
+            .migrate(&payer, &Xmss::new(new_key))
+            .expect("an XMSS key Vector's SDK migrates to");
         let [migrate, initialize] = &instructions[..] else {
             panic!("an XMSS key takes one Initialize");
         };
         let options = Options {
+            before: &[],
             after: std::slice::from_ref(initialize),
-            valid_until: Some(valid_until),
-            ..Options::default()
+            valid_until,
         };
         let prepared = prepare(
             &[account.at(nonce, Leaf(leaf))],

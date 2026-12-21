@@ -23,8 +23,8 @@
  * its accounts, the flags and address of each, the program, the length of
  * the data, the data. Every number 16 bits, little-endian.
  *
- * Addresses, lengths and instruction numbers are those of Vector 0.2.0-rc.1
- * and vector-xmss 0.1.0-rc.1 (key scheme "Blueshift 0.3").
+ * Addresses, lengths and instruction numbers are those of Vector 0.2.0-rc.2
+ * and vector-xmss 0.1.0-rc.2 (key scheme "Blueshift 0.3").
  */
 #ifndef VECTOR_PARTS_H
 #define VECTOR_PARTS_H
@@ -54,6 +54,8 @@ typedef struct {
     uint8_t signer;   /* which of them is the vector account, which signs */
     uint16_t data;    /* the length of its data */
     uint8_t after;    /* the instructions after the Passthrough: 0 or 1 */
+    uint8_t payer;    /* which of them is who pays, if it signs this one too:
+                       * an account after the signer, or 0 for none */
 } vx_shape_t;
 
 void vx_put8(xh_ctx *h, uint8_t v);

@@ -17,7 +17,8 @@
  *   Verify, Advance
  *   Passthrough  Vector, which runs for the account
  *                  Vector's own Migrate: the account, the new key's verifier,
- *                  the length of its state, SHA256(verifier || key)
+ *                  who pays, the system program; the length of the key's
+ *                  state, SHA256(verifier || key)
  *   Initialize   Vector: who pays, the account, the system program, the
  *                verifier; the length of the state, the key
  *
@@ -26,9 +27,10 @@
  * Named alone, it waits for a key that never lands." The new key is an XMSS
  * key of the same verifier, starting at its leaf 0.
  *
- * Whoever pays is named in what is signed, so no one else can send the
- * transaction. It pays the rent of a longer account, if the new key makes
- * it longer, and has no other part.
+ * Whoever pays is named in what is signed, in the `Migrate` and in the
+ * `Initialize`, so no one else can send the transaction. It pays the rent
+ * of a longer account, if the new key makes it longer, and has no other
+ * part.
  *
  * The test compares every digest with the one Vector's SDK makes.
  */

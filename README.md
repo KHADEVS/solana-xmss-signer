@@ -226,7 +226,7 @@ Every script runs on Linux (we use WSL) and prints its counts.
 | `scripts/test_state_catches.sh` | The state test fails on each of 18 faults planted in the record code. |
 | `formal/check.sh` | A TLA+ model of the leaf record, checked with TLC: power lost at every step, pages lost at rest, the slot given to another key and back, a host free to send anything. No error over 23.7 million states at the bounds of `formal/Signer.cfg` (two keys, two messages, two counters, two leaves, four record writes, two pages lost). The model fails on each of 9 planted faults, and fails without the person's rule described above, which shows the rule is needed and not decoration. |
 | `scripts/test_harness_fails.sh` | The vector test fails on each corrupted case file. |
-| `scripts/test_vote.sh` | The device's reading of a Squads vote against Vector's SDK. For 64 votes (`test/vote_cases.txt`, written by `vector-signer` 0.2.0-rc.1 through `demo/squads`), the C code finds the same proposal address, the same digest and the same message to sign from the 114 bytes a host sends, and every one of those bytes reaches the digest. The test fails on each of 15 changed cases. `scripts/vote_cases.sh` makes the cases again with the SDK and compares. |
+| `scripts/test_vote.sh` | The device's reading of a Squads vote against Vector's SDK. For 64 votes (`test/vote_cases.txt`, written by `vector-signer` 0.2.0-rc.2 through `demo/squads`), the C code finds the same proposal address, the same digest and the same message to sign from the 114 bytes a host sends, and every one of those bytes reaches the digest. The test fails on each of 15 changed cases. `scripts/vote_cases.sh` makes the cases again with the SDK and compares. |
 | `scripts/test_migrate.sh` | The device's reading of a migration to another XMSS key against Vector's SDK. For 48 migrations (`test/migrate_cases.txt`, written and made again the same way), the C code finds the same hash of the new key, the same digest and the same message to sign from the 104 bytes a host sends and the new public key. Every one of those bytes, every byte of the key and the leaf reach the digest. The test fails on each of 11 changed cases. |
 | `scripts/test_sanitizers.sh [lives]` | The vector, vote, migration and state tests once more, built with AddressSanitizer and UndefinedBehaviorSanitizer: no report. The run fails on each of 5 faults planted in the core, each stopped by a sanitizer: a vote read one byte past its end, a buffer one short in the vote reader, in the scheme and in the record code, and a shift the wrong way. |
 | `scripts/test_fuzz.sh [seconds] [workers]` | The C code that reads what a host sends, under libFuzzer with the same two sanitizers (`test/fuzz`): the readers of a vote and of a migration, held to what the screen shows of them and to one digest per verdict, leaf, last slot, key and payer; the verifier of the three schemes, which accepts the signatures made for it and nothing changed from them; and `xmsstool`'s command line. Ten minutes each on 4 workers: 48.9 million, 6.8 million and 28.0 million inputs, nothing found. The run fails on each of 9 faults planted in that code. It needs clang and is not part of `test_all.sh`; the fuzzer draws its inputs, so two runs are not the same. |
@@ -252,9 +252,11 @@ with the app built from this tree as it stood that day and installed with
 `scripts/device_install.sh`. A person answered each question on the device.
 `test/device_2026-12-19.txt` is what the session printed, with our notes.
 
-Two questions have been reworded since: a first leaf of 0, and a key created where the slot
-holds one (both above). Nothing else in the app changed. The app with those two wordings has
-run in the emulator only: no person has read them on a device.
+The app has changed twice since. Two questions were reworded: a first leaf of 0, and a key
+created where the slot holds one (both above). And it now follows Vector 0.2.0-rc.2, where that
+day's app followed 0.2.0-rc.1: Vector has another address and its `Migrate` names who pays, so
+neither a vote nor a migration is the same bytes to sign. What was signed that day are the
+transactions of 0.2.0-rc.1. The app as it is now has run in the emulator only.
 
 | Step | On the device |
 |---|---|
@@ -313,8 +315,9 @@ after a plain message was approved, did not happen here, and its cause is still 
 ## Not done yet
 
 - The cause of the two answers lost on the device (above).
-- On a real device: the two questions reworded after the session (a first leaf of 0, a key
-  created over another), which only the emulator has shown.
+- On a real device: the app as it is now. The two questions reworded after the session (a
+  first leaf of 0, a key created over another) and the votes and migrations of Vector
+  0.2.0-rc.2 have run in the emulator only.
 - On a real device: flash wear, and power actually cut during a signature.
 - A readable display of anything but a Squads vote and a migration to the device's next key:
   other Squads instructions, a transfer, a migration to another device or scheme.

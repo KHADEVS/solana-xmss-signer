@@ -26,7 +26,7 @@ if ss -ltn 2>/dev/null | grep -qE ":(9997|5002|8899|8900|9900) "; then
     exit 1
 fi
 mainnet="$build/squads-mainnet"
-verifier="$build/verifiers/xmss.so"
+verifier="$build/verifiers/xmss-0.1.0-rc.2.so"
 if [ ! -f "$mainnet/squads_v4.so" ] || [ ! -f "$verifier" ]; then
     echo "run scripts/demo_squads.sh once first: it fetches the programs"
     exit 1

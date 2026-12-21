@@ -134,7 +134,7 @@ def address(text):
     return n.to_bytes(32, "big")
 
 
-VECTOR = address("vectorcLBXJ2TuoKuUygkEi6FWqvBnbHDEDWoYamfjV")
+VECTOR = address("vector6ET6FCE7SuVSX4sySruk7LmVKbgrHKfGZMeny")
 XMSS_VERIFIER = address("xmssJw63Hfa9EfEjaWf4ukGsBp2XNRYoMeyxQb1HmFt")
 SQUADS = address("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf")
 INSTRUCTIONS_SYSVAR = address("Sysvar1nstructions1111111111111111111111111")
@@ -151,8 +151,8 @@ def instruction(accounts, program, data):
 def vector_digest(account, nonce, leaf, valid_until, run, after=()):
     """Vector's digest of the transaction in which `account` signs at `leaf`
     for the instruction `run` (its program, its accounts, which of them
-    signs, its data), with the instructions `after` behind it."""
-    program, accounts, signer, data = run
+    sign, its data), with the instructions `after` behind it."""
+    program, accounts, signers, data = run
     # One update, of the whole state: the lowest leaf that may sign next.
     head = bytes([1]) + struct.pack("<HHI", 0, 4, leaf + 1)
     verify = instruction([(WRITABLE, account), (0, bytes(32))], XMSS_VERIFIER,
@@ -163,8 +163,9 @@ def vector_digest(account, nonce, leaf, valid_until, run, after=()):
         [(0, INSTRUCTIONS_SYSVAR), (WRITABLE, account), (0, program), *accounts],
         VECTOR,
         # Passthrough, one signer, as its vector account, one instruction:
-        # its accounts, one signs, which one; then its data.
-        bytes([1, 1, 0, 1, len(accounts), 1, signer]) + struct.pack("<H", len(data)) + data,
+        # its accounts, how many sign, which ones; then its data.
+        bytes([1, 1, 0, 1, len(accounts), len(signers), *signers])
+        + struct.pack("<H", len(data)) + data,
     )
     instructions = [verify, advance, passthrough, *after]
     starts, at = [], 2 + 2 * len(instructions)
@@ -211,7 +212,7 @@ class Vote:
         # Squads' vote: the multisig, the member, who signs, the proposal.
         accounts = [(0, self.multisig), (WRITABLE, self.member), (WRITABLE, self.proposal())]
         return vector_digest(self.member, self.nonce, leaf, self.valid_until,
-                             (SQUADS, accounts, 1, vote))
+                             (SQUADS, accounts, (1,), vote))
 
     def signed(self, leaf):
         """What the XMSS key signs."""
@@ -249,10 +250,12 @@ class Migration:
         initialize = instruction(
             [(PAYER, self.payer), (WRITABLE, self.account), (0, bytes(32)), (0, XMSS_VERIFIER)],
             VECTOR, bytes([2]) + state_len + bytes(4) + public_key)
-        return vector_digest(
-            self.account, self.nonce, leaf, self.valid_until,
-            (VECTOR, [(WRITABLE, self.account), (0, XMSS_VERIFIER)], 0, migrate),
-            after=[initialize])
+        # Migrate: the account, the new key's verifier, who pays, the system
+        # program. The account signs it, and whoever pays.
+        accounts = [(WRITABLE, self.account), (0, XMSS_VERIFIER), (PAYER, self.payer),
+                    (0, bytes(32))]
+        return vector_digest(self.account, self.nonce, leaf, self.valid_until,
+                             (VECTOR, accounts, (0, 2), migrate), after=[initialize])
 
     def signed(self, public_key, leaf):
         """What the XMSS key signs."""

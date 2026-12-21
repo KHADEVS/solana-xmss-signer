@@ -3548,9 +3548,9 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "vector-interface"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8594b3e24a317dff44ed512962dacbd928d95f13005be5fba8722cfd850732a"
+checksum = "02786a38dcee5301a806c9fbd819b79006fba03bbb360e2e17a1a99a2a270389"
 dependencies = [
  "pinocchio",
  "solana-address 2.9.1",
@@ -3558,25 +3558,25 @@ dependencies = [
 
 [[package]]
 name = "vector-signer"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b82ba9c55ff7cce9882a2332920828e7a59e40f58a95b0e355a360c6a856b6a"
+checksum = "c860878586b5f70ee68fc0e2bfb82476d91a37f7bca4452cb4366e5509ee1010"
 dependencies = [
  "pinocchio",
  "sha2 0.10.9",
  "solana-address 2.9.1",
  "solana-hash",
  "solana-instruction 3.5.1",
- "solana-instructions-sysvar 3.0.0",
+ "solana-instructions-sysvar 4.0.0",
  "solana-message",
  "vector-interface",
 ]
 
 [[package]]
 name = "vector-testing"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cb0d17651eb3e96f208c85a01e8621edbe5210233f18d0f56b869714bfa265a"
+checksum = "a632ebbc687ba179cb44fefeee9ba2e90d8da5b53119082b71cb44f4b309c0bc"
 dependencies = [
  "mollusk-svm",
  "mollusk-svm-programs-token",
@@ -3595,9 +3595,9 @@ dependencies = [
 
 [[package]]
 name = "vector-xmss"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47352e36787933cd6d895f7383955515406b405750142d13482e14b74662a6a0"
+checksum = "a0868b93ba084ac7b85a10447c6b280aade17738bda3e0141b0126c6dbf05522"
 dependencies = [
  "pinocchio",
  "solana-address 2.9.1",

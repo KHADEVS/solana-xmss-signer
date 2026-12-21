@@ -27,10 +27,10 @@ mainnet="$build/squads-mainnet"
 if [ ! -f "$mainnet/squads_v4.so" ]; then
     python3 -I "$here/demo/squads/fetch_mainnet.py" "$mainnet" > /dev/null || exit 1
 fi
-verifier="$build/verifiers/xmss.so"
+verifier="$build/verifiers/xmss-0.1.0-rc.2.so"
 if [ ! -f "$verifier" ]; then
     mkdir -p "$build/verifiers"
-    vector=43158f446085b05a2cfe84574dbf73b2f9fcde05
+    vector=a4b38f550c9d491dad9927ad96decc146879ed53
     curl -sSfL -o "$verifier" \
         "https://raw.githubusercontent.com/blueshift-gg/vector/$vector/tests/verifiers/xmss.so" || exit 1
 fi
