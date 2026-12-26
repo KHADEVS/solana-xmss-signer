@@ -1293,6 +1293,8 @@ fn main() {
     );
     println!("   a vote for #2, shown to the user as a \"Message\": refused (the verifier: {BAD_SIGNATURE})");
     println!("   #2 still has one approval, Bob's");
+    check(!device.blind(Some(false)), "blind signing did not turn off");
+    println!("   blind signing turned off again: no signature below needs it");
 
     // ---- what the screen said is all the signature can do ----
     println!("\n9. One vote on the screen, another in the transaction");
