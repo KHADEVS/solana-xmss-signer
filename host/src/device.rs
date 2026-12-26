@@ -324,6 +324,9 @@ impl Key {
 /// A signature the device made, checked under the device's key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signature {
+    /// The key it is by, and verifies under: the one the device held when it
+    /// was asked.
+    pub public_key: Vec<u8>,
     /// The leaf it is at.
     pub leaf: u32,
     /// The 32 bytes it is of.
@@ -388,7 +391,8 @@ impl<T: Transport> Device<T> {
     }
 
     /// How long a question on the device's screen may wait for its answer:
-    /// five minutes unless told otherwise.
+    /// five minutes unless told otherwise. `Duration::MAX` is as long as a
+    /// link of this crate can wait, 24 days.
     pub fn set_approval_patience(&mut self, patience: Duration) {
         self.approval_patience = patience;
     }
@@ -546,7 +550,8 @@ impl<T: Transport> Device<T> {
     /// never landed included, and only its owner knows that.
     pub fn set_first_leaf(&mut self, leaf: u32) -> Result<u32, Error> {
         let answer = self.call(INS_FIRST, 0, &leaf.to_be_bytes(), self.approval_patience)?;
-        if answer.len() != 4 {
+        // Below `leaf`, it did not move: the leaves to close are still open.
+        if answer.len() != 4 || be32(&answer) < leaf {
             return unexpected("the key's next leaf");
         }
         Ok(be32(&answer))
@@ -640,6 +645,7 @@ impl<T: Transport> Device<T> {
             return Err(Error::BadSignature { leaf });
         }
         Ok(Signature {
+            public_key: key.public_key.clone(),
             leaf,
             message,
             bytes,
@@ -667,6 +673,11 @@ impl<T: Transport> Device<T> {
     /// Has the device read `vote`, show it, and sign the transaction that
     /// casts it. Needs no blind signing. The signature's message is what
     /// Vector's SDK gives that transaction at the signature's leaf.
+    ///
+    /// That message does not name the key. Whether the key the device holds
+    /// is the one of the vote's account is for the caller to compare, with
+    /// [`Device::key`], before asking: by another key the signature is of
+    /// no use to the account, and its leaf is spent.
     pub fn sign_vote(&mut self, vote: &Vote) -> Result<Signature, Error> {
         let key = self.held_key()?;
         self.sign(&key, MODE_VOTE, &vote.wire(), |leaf| {
@@ -677,7 +688,8 @@ impl<T: Transport> Device<T> {
     /// [`Device::sign_vote`], for a transaction already prepared: `expected`
     /// is what its key has to sign, as Vector's SDK hands it to the function
     /// that signs. If the device would sign something else for `vote`, it is
-    /// not asked, and no leaf is spent.
+    /// not asked, and no leaf is spent. `expected` does not name the key
+    /// either: that comparison stays the caller's.
     pub fn sign_vote_for(&mut self, vote: &Vote, expected: &[u8]) -> Result<Signature, Error> {
         let key = self.held_key()?;
         let message_at = |leaf| vote.reading(leaf).map(|reading| reading.message);
@@ -695,7 +707,8 @@ impl<T: Transport> Device<T> {
 
     /// Has the device read `migration`, show it, and sign the transaction
     /// that moves the account to the device's next key, the one
-    /// [`Device::next_key`] returned. Needs no blind signing.
+    /// [`Device::next_key`] returned. Needs no blind signing. The account
+    /// has to hold the device's key now: see [`Device::sign_vote`].
     pub fn sign_migration(&mut self, migration: &Migration) -> Result<Signature, Error> {
         let (key, next_key) = self.next_for_migration()?;
         self.sign(&key, MODE_MIGRATE, &migration.wire(), |leaf| {

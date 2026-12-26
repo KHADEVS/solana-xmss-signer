@@ -43,6 +43,8 @@ enum Fault {
     OtherLeaf(u32),
     /// The last leaf of a new key comes with another root than the key's.
     OtherRoot,
+    /// FIRST is answered with this next leaf, whatever was asked.
+    FirstLeaf(u32),
 }
 
 #[derive(Clone)]
@@ -206,7 +208,11 @@ impl Transport for Scripted {
             (0xE0, 0x13) => {
                 let first = u32::from_be_bytes(command[5..9].try_into().unwrap());
                 self.next_leaf = self.next_leaf.max(first);
-                answer(&self.next_leaf.to_be_bytes(), 0x9000)
+                let said = match self.fault {
+                    Fault::FirstLeaf(leaf) => leaf,
+                    _ => self.next_leaf,
+                };
+                answer(&said.to_be_bytes(), 0x9000)
             }
             (0xE0, 0x14) => {
                 if command[2] == 0 {
@@ -274,6 +280,7 @@ fn commands(device: Device<Scripted>) -> Vec<Vec<u8>> {
 fn a_signature_from_start_to_end() {
     let (scripted, message) = Scripted::new(Fault::None);
     let (signature, leaf) = (scripted.signature.clone(), scripted.leaf());
+    let public_key = scripted.public_key.clone();
     let counter = scripted.counter;
     assert!(counter >= 2, "a search that has nothing to search");
     let mut device = Device::open(scripted).unwrap();
@@ -287,6 +294,7 @@ fn a_signature_from_start_to_end() {
 
     let signed = device.sign_message(&message).unwrap();
     assert_eq!(signed.bytes, signature);
+    assert_eq!(signed.public_key, public_key, "the key it is by");
     assert_eq!(signed.leaf.to_be_bytes(), leaf);
     assert_eq!((signed.message, signed.salts_tried), (message, counter + 1));
 
@@ -600,6 +608,17 @@ fn the_first_leaf_and_the_version() {
         vec![0xE0, 0x01, 0, 0, 0],
     ];
     assert_eq!(commands(device), want);
+
+    // A key that already stands above the leaf asked says where it stands.
+    let first = |said: u32, asked: u32| {
+        let (scripted, _) = Scripted::new(Fault::FirstLeaf(said));
+        Device::new(scripted).set_first_leaf(asked)
+    };
+    assert_eq!(first(255, 7).unwrap(), 255);
+    assert_eq!(first(200, 200).unwrap(), 200);
+    // One that stands below it did not move: the leaves to close are open.
+    assert!(matches!(first(199, 200), Err(Error::Unexpected(_))));
+    assert!(matches!(first(3, 200), Err(Error::Unexpected(_))));
 }
 
 /// A vote whose expected message is another transaction's: the device gets
@@ -862,10 +881,16 @@ fn a_device_that_answers_anything() {
                     }
                     Err(error) => note(error),
                 },
-                4 => match device.set_first_leaf(rng.below(300) as u32) {
-                    Ok(next) => assert_eq!(answered(0x13), next.to_be_bytes()),
-                    Err(error) => note(error),
-                },
+                4 => {
+                    let asked = rng.below(300) as u32;
+                    match device.set_first_leaf(asked) {
+                        Ok(next) => {
+                            assert_eq!(answered(0x13), next.to_be_bytes());
+                            assert!(next >= asked, "leaves said closed that are open");
+                        }
+                        Err(error) => note(error),
+                    }
+                }
                 5 => match device.next_key(|_| ()) {
                     Ok(next) => {
                         next_keys += 1;
@@ -881,6 +906,7 @@ fn a_device_that_answers_anything() {
                             "a signature that is not the real one"
                         );
                         assert_eq!((signed.leaf, signed.message), (leaf, message));
+                        assert_eq!(signed.public_key, answered(0x10)[16..], "the key it is by");
                         let verified =
                             Scheme::Blueshift03.verify(&honest.public_key, &message, &signed.bytes);
                         assert_eq!(verified, Some(leaf));

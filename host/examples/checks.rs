@@ -2,7 +2,7 @@
 //!
 //!     checks --speculos <host:port> [--tools <dir>]
 //!
-//! Run by `scripts/test_host.sh` on a blank device, with
+//! Run by `scripts/test_host_emulator.sh` on a blank device, with
 //! `scripts/device_rehearsal.py` as the person: it signs a vote or a
 //! migration only if the screens are the lines printed here before the
 //! device is asked, and cancels otherwise. So a line printed wrong on

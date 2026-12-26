@@ -226,6 +226,24 @@ DESK = [
         "        if (key.scheme, key.account, key.tree) != (scheme, account, tree)\n",
         "        if false\n",
     ),
+    (
+        "a key that stands below the first leaf asked is said to have moved",
+        "device.rs",
+        "        if answer.len() != 4 || be32(&answer) < leaf {\n",
+        "        if answer.len() != 4 {\n",
+    ),
+    (
+        "a signature names no key",
+        "device.rs",
+        "            public_key: key.public_key.clone(),\n",
+        "            public_key: Vec::new(),\n",
+    ),
+    (
+        "a patience without end is more than the clock holds",
+        "transport.rs",
+        "    Instant::now() + patience.min(Duration::from_millis(i32::MAX as u64))\n",
+        "    Instant::now() + patience\n",
+    ),
 ]
 
 EMULATOR = [

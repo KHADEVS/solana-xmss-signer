@@ -30,6 +30,13 @@ fn timed_out() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "no answer from the device in time")
 }
 
+/// When a wait of `patience`, begun now, is over. None is longer than what
+/// poll(2) takes, 24 days, so that a patience without end (`Duration::MAX`)
+/// is a wait like another.
+fn over_at(patience: Duration) -> Instant {
+    Instant::now() + patience.min(Duration::from_millis(i32::MAX as u64))
+}
+
 /// The most data an answer carries: what the two bytes of a length hold.
 const MAX_ANSWER: usize = 0xFFFF;
 
@@ -99,7 +106,7 @@ impl Transport for Speculos {
         let mut frame = (command.len() as u32).to_be_bytes().to_vec();
         frame.extend_from_slice(command);
         self.stream.write_all(&frame)?;
-        let deadline = Instant::now() + patience;
+        let deadline = over_at(patience);
         let mut length = [0u8; 4];
         self.read_all(&mut length, deadline)?;
         // The length counts the data; the status word follows it.
@@ -297,7 +304,7 @@ impl Transport for Hidraw {
             numbered[1..].copy_from_slice(&out);
             self.file.write_all(&numbered)?;
         }
-        let deadline = Instant::now() + patience;
+        let deadline = over_at(patience);
         let mut answer = Answer::default();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -414,6 +421,24 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         drop(speculos);
         silent.join().unwrap();
+    }
+
+    /// A patience without end is a wait, and the answer ends it.
+    #[test]
+    fn a_patience_without_end() {
+        assert!(over_at(Duration::MAX) > Instant::now() + Duration::from_secs(86_400));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let emulator = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut command = [0u8; 9];
+            stream.read_exact(&mut command).unwrap();
+            stream.write_all(&[0, 0, 0, 1, 0xAA, 0x90, 0x00]).unwrap();
+        });
+        let mut speculos = Speculos::connect(address).unwrap();
+        let answer = speculos.exchange(&[0xE0, 0x10, 0, 0, 0], Duration::MAX);
+        assert_eq!(answer.unwrap(), [0xAA, 0x90, 0x00]);
+        emulator.join().unwrap();
     }
 
     /// A peer that announces more than an answer holds is not believed, and

@@ -43,12 +43,13 @@
 //! prepared, it is not asked, and no leaf is spent.
 //!
 //! ```ignore
+//! // In a function that returns Result<_, Box<dyn Error + Send + Sync>>, the SDK's own error.
 //! let leaf = device.key()?.expect("the device holds a key").next_leaf;
 //! let prepared = prepare(
 //!     &[account.at(nonce, Leaf(leaf))],
 //!     &payer,
 //!     &[squads_vote_instruction],
-//!     &Options { valid_until: Some(vote.valid_until), ..Options::default() },
+//!     &Options { before: &[], after: &[], valid_until: vote.valid_until },
 //! )?;
 //! let signature = device.sign_vote_for(&vote, &prepared.messages[0])?;
 //! let instructions = prepared.finish(&[signature.bytes])?;
