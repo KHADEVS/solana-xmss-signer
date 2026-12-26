@@ -8,7 +8,7 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-build="${XMSS_BUILD:-/root/solana-pq-build}"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
 export CARGO_TARGET_DIR="$build/host-target"

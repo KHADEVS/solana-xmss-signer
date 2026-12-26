@@ -5,7 +5,7 @@
 #   scripts/test_harness_fails.sh     (after scripts/test_native.sh)
 set -uo pipefail
 
-build="${XMSS_BUILD:-/root/solana-pq-build}"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
 kat="$build/kat.txt"
 bad="$build/kat-bad.txt"
 status=0

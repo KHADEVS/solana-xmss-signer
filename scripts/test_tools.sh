@@ -3,7 +3,7 @@
 # core and from the reference crates (Blueshift's two generations, Anza's draft).
 set -euo pipefail
 
-build="${XMSS_BUILD:-/root/solana-pq-build}"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
 seed=0707070707070707070707070707070707070707070707070707070707070707
 for scheme in bs03 bs04; do
     ours="$("$build/xmsstool" pk "$scheme" "$seed")"

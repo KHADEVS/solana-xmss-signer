@@ -13,9 +13,9 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-build="${XMSS_BUILD:-/root/solana-pq-build}"
-app="${XMSS_APP_BUILD:-/root/ledger/solana-xmss}/app/bin/app.elf"
-[ -d /root/ledger/venv/bin ] && export PATH=/root/ledger/venv/bin:$PATH
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
+app="${XMSS_APP_BUILD:-$HOME/ledger/solana-xmss}/app/bin/app.elf"
+[ -d "$HOME/ledger/venv/bin" ] && export PATH="$HOME/ledger/venv/bin:$PATH"
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
 if ss -ltn 2>/dev/null | grep -qE ":(9997|5002) "; then

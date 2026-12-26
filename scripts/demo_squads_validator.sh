@@ -15,10 +15,10 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-build="${XMSS_BUILD:-/root/solana-pq-build}"
-app="${XMSS_APP_BUILD:-/root/ledger/solana-xmss}/app/bin/app.elf"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
+app="${XMSS_APP_BUILD:-$HOME/ledger/solana-xmss}/app/bin/app.elf"
 agave="${AGAVE_BIN:-$build/agave-4.3.0/solana-release/bin}"
-[ -d /root/ledger/venv/bin ] && export PATH=/root/ledger/venv/bin:$PATH
+[ -d "$HOME/ledger/venv/bin" ] && export PATH="$HOME/ledger/venv/bin:$PATH"
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
 if ss -ltn 2>/dev/null | grep -qE ":(9997|5002|8899|8900|9900) "; then

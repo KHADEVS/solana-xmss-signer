@@ -6,9 +6,9 @@
 #   scripts/device_install.sh      after build_app.sh
 set -uo pipefail
 
-out="${XMSS_APP_BUILD:-/root/ledger/solana-xmss}"
-export BOLOS_SDK="${BOLOS_SDK:-/root/ledger/sdk27}"
-[ -d /root/ledger/venv/bin ] && export PATH=/root/ledger/venv/bin:$PATH
+out="${XMSS_APP_BUILD:-$HOME/ledger/solana-xmss}"
+export BOLOS_SDK="${BOLOS_SDK:-$HOME/ledger/sdk27}"
+[ -d "$HOME/ledger/venv/bin" ] && export PATH="$HOME/ledger/venv/bin:$PATH"
 
 cd "$out/app" || exit 1
 cmd="$(make -n load 2>/dev/null | grep -E "loadApp" | tail -1)"

@@ -15,7 +15,7 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-build="${XMSS_BUILD:-/root/solana-pq-build}"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
 out="$build/fuzz"
 secs="${1:-60}"
 workers="${2:-4}"

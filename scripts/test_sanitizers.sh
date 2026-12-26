@@ -12,7 +12,7 @@
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-build="${XMSS_BUILD:-/root/solana-pq-build}"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
 out="$build/sanitized"
 log="$out/run.log"
 rm -rf "$out"

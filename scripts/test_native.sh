@@ -5,13 +5,13 @@
 #
 # The vectors are the copies in test/vectors, checked against their checksums.
 #
-# Build products go to $XMSS_BUILD (default: /root/solana-pq-build), outside
+# Build products go to $XMSS_BUILD (default: ~/solana-pq-build), outside
 # the source tree.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 vectors="${1:-$here/test/vectors}"
-build="${XMSS_BUILD:-/root/solana-pq-build}"
+build="${XMSS_BUILD:-$HOME/solana-pq-build}"
 mkdir -p "$build"
 
 (cd "$vectors" && sha256sum --quiet -c SHA256SUMS)

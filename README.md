@@ -357,7 +357,10 @@ scripts/test_all.sh               # and the app in the emulator: the Ledger SDK
 ```
 
 Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_app.sh`,
-`test_emulator.sh`, ...). Build products go to `$XMSS_BUILD`, outside the source tree.
+`test_emulator.sh`, ...). Build products go outside the source tree: to `$XMSS_BUILD`, by
+default `~/solana-pq-build`, and the app to `$XMSS_APP_BUILD`, by default
+`~/ledger/solana-xmss`. The SDK is looked for in `~/ledger/sdk27` unless `BOLOS_SDK` is set, and
+the Python environment of Speculos in `~/ledger/venv` before the `PATH`.
 `sh formal/check.sh` runs the model; it needs Java and takes a few minutes.
 `scripts/test_fuzz.sh` is run apart: it needs clang with libFuzzer. The Rust library builds on
 its own: `cargo test` in `host/` needs a C compiler and nothing of the Ledger SDK.
