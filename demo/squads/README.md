@@ -302,12 +302,13 @@ to read: the first vote is cancelled on the device, and the run stops there.
 
 - **Mainnet.** The validator is one node on this machine, started from a test genesis with the
   three programs and the two Squads accounts put into it. Its feature set is mainnet's as the
-  4.3.0 release knows features. No transaction of this demonstration went to a public cluster,
-  and Vector is not there to receive one: Blueshift's README says "Vector 2.0 is not deployed
-  and no audit of it is complete", and the XMSS verifier's says "Unaudited, and not deployed".
-  Both are release candidates. On 2026-12-21 a public node of mainnet and one of devnet held a
-  program at each of the two addresses, and neither was one of these builds: 36,552 bytes at
-  Vector's, where this build has 39,608, and 128 bytes at the verifier's.
+  4.3.0 release knows features. No transaction of this demonstration went to a public cluster.
+  Vector is there now. On 2026-12-26 public nodes held this very build at its address, byte for
+  byte: on mainnet since 2026-12-24, on devnet since the day before. Blueshift's README still
+  said that day "Vector 2.0 is not deployed and no audit of it is complete". The XMSS verifier
+  is not there: its README says "Unaudited, and not deployed", and on both clusters its address
+  held a program of 136 bytes, where this build has 13,768. The votes above name that address,
+  so no public cluster could check them yet. Both programs are release candidates.
 - **A real device.** This demonstration drives the app in Speculos, where `device.py` reads the
   screens. On a Nano S Plus an earlier build of the app has signed two votes and a migration as
   Vector 0.2.0-rc.1 laid them out, built by `scripts/device_session.py` and sent to no chain,
