@@ -1211,6 +1211,7 @@ static int dispatch(const command_t *cmd)
     }
 }
 
+/* The command loop, adapted from Ledger's app-btec: (c) 2020 Ledger SAS, Apache License 2.0 (../../NOTICE). */
 void app_main(void)
 {
     int input_len = 0;

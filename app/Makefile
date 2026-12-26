@@ -1,5 +1,8 @@
 # XMSS Signer: a hardware signer for Solana's stateful post-quantum keys.
 # A prototype. Test keys only, never real funds.
+#
+# Adapted from the Makefile of Ledger's app-btec: (c) 2020 Ledger SAS, Apache License 2.0
+# (../NOTICE).
 ifeq ($(BOLOS_SDK),)
 $(error Environment variable BOLOS_SDK is not set)
 endif

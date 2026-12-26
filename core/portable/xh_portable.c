@@ -25,6 +25,8 @@ static const uint8_t KECCAK_ROT[24] = {1,  3,  6,  10, 15, 21, 28, 36, 45, 55, 2
 static const uint8_t KECCAK_PIL[24] = {10, 7,  11, 17, 18, 3, 5,  16, 8,  21, 24, 4,
                                        15, 23, 19, 13, 12, 2, 20, 14, 22, 9,  6,  1};
 
+/* After tiny_sha3 (https://github.com/mjosaarinen/tiny_sha3), Copyright (c) 2015
+ * Markku-Juhani O. Saarinen, MIT License: see ../../NOTICE. */
 static void keccak_f(uint64_t st[25])
 {
     uint64_t t, bc[5];

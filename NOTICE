@@ -1,0 +1,27 @@
+XMSS Signer
+Copyright (c) 2026 Khadim, MIT License (LICENSE).
+
+The parts below come from elsewhere and keep their own terms.
+
+app-btec, commit 6de11d31a60a554905412d35f92c0f2c911ee8ae
+https://github.com/LedgerHQ/app-btec
+(c) 2020 Ledger SAS, Apache License, Version 2.0 (LICENSE-APACHE-2.0)
+  The command loop (app_main in app/src/main.c) and the frame of app/Makefile, both modified.
+  Earlier commits of this repository also hold two of its icons, as app/glyphs/logo.gif and
+  app/icons/app.gif.
+
+tiny_sha3
+https://github.com/mjosaarinen/tiny_sha3
+Copyright (c) 2015 Markku-Juhani O. Saarinen, MIT License (the terms of LICENSE)
+  The Keccak permutation of core/portable/xh_portable.c, written in this project's style.
+
+eXtended Keccak Code Package (XKCP)
+https://github.com/XKCP/XKCP
+Implementation by Ronny Van Keer, released to the public domain under CC0 1.0
+(http://creativecommons.org/publicdomain/zero/1.0/), as its header says.
+  app/src/xkcp/KeccakP-1600-inplace-32bi-armv7m-le-gcc.s, not modified.
+
+solana-xmss
+https://github.com/blueshift-gg/solana-xmss
+MIT License (test/vectors/LICENSE-solana-xmss)
+  The test vectors in test/vectors, not modified.
