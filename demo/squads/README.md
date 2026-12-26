@@ -116,6 +116,7 @@ In Mollusk (`scripts/demo_squads.sh`):
       on the device    Approve
    a vote for #2, shown to the user as a "Message": refused (the verifier: MissingRequiredSignature)
    #2 still has one approval, Bob's
+   blind signing turned off again: no signature below needs it
 
 9. One vote on the screen, another in the transaction
    the device is told the vote: reject #2, until slot 483167566, at leaf 4
@@ -166,7 +167,7 @@ In Mollusk (`scripts/demo_squads.sh`):
    it signed the digest of the transaction Vector's SDK prepared: 238dfda786033b4c4a1700f073907392a3cf46fa510fc4176cad68a564a4bec7
    landed (49834 compute units): #3 is Approved, 2 of 2, the device's vote cast with its new key
 
-125 checks passed
+126 checks passed
 ```
 
 The device is not given the digests printed above. It is told what each vote is, in 114 bytes,
@@ -189,24 +190,24 @@ The validator runs mainnet's feature set: 258 of the 287 features this release k
    Runtime         a local validator, version 4.3.0, at http://127.0.0.1:8899
 
    refused: the vote in the member's name, zeros where its signature would be (the validator, before any program: SignatureFailure)
-   the device is told the vote: approve #1, until slot 183, at leaf 0
-      on the device    Valid until: slot 183
+   the device is told the vote: approve #1, until slot 185, at leaf 0
+      on the device    Valid until: slot 185
 
-   landed (49832 compute units): #1 is Approved, 2 of 2
+   landed (49830 compute units): #1 is Approved, 2 of 2
    sent as a V1 transaction of 1497 bytes, the relayer's signature in it
    the relayer paid 5000 lamports for it, the member's account nothing
 
-   signed at leaf 1 but sent after slot 195: refused (Vector: Expired)
-   signed again at leaf 2: landed (49564 compute units), #2 holds one rejection
+   signed at leaf 1 but sent after slot 197: refused (Vector: Expired)
+   signed again at leaf 2: landed (49568 compute units), #2 holds one rejection
 
-   the device is told the account, until slot 384, at leaf 5: not the key
-   landed (43249 compute units): the account, at the same address, holds the new key, lowest leaf 0
+   the device is told the account, until slot 395, at leaf 5: not the key
+   landed (43255 compute units): the account, at the same address, holds the new key, lowest leaf 0
    sent as a V1 transaction of 1517 bytes, the relayer's signature in it
-   landed (49826 compute units): #3 is Approved, 2 of 2, the device's vote cast with its new key
+   landed (49828 compute units): #3 is Approved, 2 of 2, the device's vote cast with its new key
 
 The validator put 24 transactions in blocks; 13 of them failed there, each with the error named above
 
-127 checks passed
+128 checks passed
 ```
 
 - **The feature set.** The script lists the features of the local validator and of mainnet with
@@ -225,7 +226,7 @@ The validator put 24 transactions in blocks; 13 of them failed there, each with 
   TypeScript SDK, and is 12 bytes shorter.
 - **From run to run.** The local chain is a new one each time and starts at slot 0. Vector
   makes an account's first nonce from the latest slot hash, so the digests differ in every
-  run, and the slots by a few. The compute units follow by a few units: 49,832 and 49,830 for
+  run, and the slots by a few. The compute units follow by a few units: 49,830 and 49,826 for
   the approval in two runs, 49,832 in Mollusk.
 
 ### Through the Rust library
@@ -238,11 +239,11 @@ The run prints one more line and counts more checks:
 ```
    commands          sent by the Rust library (host/); device.py is only the person
 
-153 checks passed
+154 checks passed
 ```
 
 Every other line of the run is the same: the digests, the transactions, the refusals. The
-validator run takes the same setting and ends on `155 checks passed`. What changes is who does
+validator run takes the same setting and ends on `156 checks passed`. What changes is who does
 the host's work:
 
 - For each vote the library is handed the vote and the message Vector's SDK wants signed for
@@ -319,7 +320,7 @@ to read: the first vote is cancelled on the device, and the run stops there.
   screens. On a Nano S Plus an earlier build of the app has signed two votes and a migration as
   Vector 0.2.0-rc.1 laid them out, built by `scripts/device_session.py` and sent to no chain,
   with a person answering on the device: a signature takes about 150 ms there once approved
-  (the main README has the run). For two more votes and a migration the person typed back what
+  ([test](../../test/README.md) has the run). For two more votes and a migration the person typed back what
   the device showed, without having been given it: the lines were the ones signed, but for a
   zero mistyped in the slot, twice. Two more votes and a migration were signed there through
   the Rust library.
