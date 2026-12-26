@@ -7,6 +7,11 @@ library ([host](host/README.md)) is that host.
 **Prototype, not audited. It runs in the Ledger emulator, and has signed on one Nano S Plus, on one
 day ([below](#on-a-nano-s-plus)). Test keys only, never real funds.**
 
+![Eight screens: Review Squads vote. Vote: Approve. Multisig: Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed. Transaction: #1. Valid until: slot 483167395. Leaf: 0 of 256. Sign vote. Cancel.](app/screens/vote.svg)
+
+*A Squads vote, as the app shows it in the emulator. The device builds the transaction of the vote
+itself, so what it signs is good for that vote and for nothing else.*
+
 ## Why
 
 The hash-based keys being built for Solana are stateful: those of Blueshift's `solana-xmss`,
