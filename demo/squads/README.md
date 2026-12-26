@@ -15,7 +15,7 @@ sent to a public cluster. See "What it does not show" before drawing anything fr
 
 | Piece | Where it comes from |
 |---|---|
-| Squads v4 | The program at `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`, read from a public mainnet node by `fetch_mainnet.py`, with its config account and treasury. It has no upgrade authority and was last deployed in slot 302,582,236, so its bytes are final. Their SHA-256 is pinned in `src/main.rs`. Without the loader's zero padding the hash is `d4866083…cbf2fac`, the on-chain hash [OtterSec's registry](https://verify.osec.io/status/SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf) gives for the program. |
+| Squads v4 | The program at `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`, read from a public mainnet node by `fetch_mainnet.py`, with its config account and treasury. It has no upgrade authority and was last deployed in slot 302,582,236, so its bytes are final. Their SHA-256 is pinned in `src/main.rs`. Without the loader's zero padding the hash is `d4866083…cbf2fac`, the on-chain hash [OtterSec's registry](https://verify.osec.io/status/SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf) gives for the program (it reads the chain, and lists no verified build of the source). |
 | Vector | 0.2.0-rc.2: the build inside the `vector-testing` crate. |
 | XMSS verifier | `vector-xmss` 0.1.0-rc.2: Blueshift's own build, `tests/verifiers/xmss.so` of their repository at `a4b38f5`, hash pinned. |
 | The key | The app of this repository in Speculos (Nano S Plus), scheme "Blueshift 0.3". `device.py` plays the user: it reads the screen, signs only if it says the vote it was asked to cast or the account it was asked to move, and presses the buttons. |
@@ -259,7 +259,10 @@ the host's work:
 
 - The mainnet Squads program takes a Vector account as a member and counts its vote. The member's
   address is not a point of the curve, so no Ed25519 key exists for it: the only way to its
-  signature is a signature of the XMSS key that the verifier accepts.
+  signature is a signature of the XMSS key that the verifier accepts. That holds as long
+  as the two programs do: Vector's Readme says an account trusts "its verifier and whoever can
+  upgrade it", and whoever can upgrade Vector is in the same place. Squads has no upgrade
+  authority.
 - The signature that the device makes is that signature. The host tells it what the vote is, in
   114 bytes, and gets back 1,037 bytes; nothing else from the device goes on chain. The device
   is given neither the transaction nor its digest. It builds both, and what it signs is the
@@ -282,11 +285,14 @@ the host's work:
   with the key it left is refused, and the device, having created the new key in its slot,
   approves a third proposal with it. On the validator the migration is one V1 transaction of
   1,517 bytes, about 43,250 compute units.
-- The app's ways of signing do not cross. The digest of a vote, signed as a "Message" in
-  section 8, is not a vote.
 - No vote needs blind signing. The device starts as a new install, where the setting is off,
-  and signs every vote that way. Asked in section 8 for a signature of 32 bytes it cannot
-  explain, it refuses and asks nothing, until the setting is turned on in its menu.
+  and signs every vote and the migration that way. Asked in section 8 for a signature of 32 bytes
+  it cannot explain, it refuses and asks nothing, until the setting is turned on in its menu. The
+  run turns it off again after that one signature.
+- What the screen names is what is signed: the digest of a vote, signed as a "Message" in
+  section 8, is not a vote. This does not make blind signing safe. The same digest sent as a
+  "Vector digest", or SHA-256("vector:" || digest) sent as a "Message", would give the vote's
+  signature, and the screen would show hex. The setting is what stands in the way.
 - A validator under mainnet's feature set accepts the vote as it would be sent: one V1
   transaction of 1,497 bytes, about 49,800 compute units, one Ed25519 signature. Whoever sends
   it pays the fee, 5,000 lamports here. The member's account pays nothing, and its balance does
@@ -325,7 +331,8 @@ to read: the first vote is cancelled on the device, and the run stops there.
   are read. Anything else a vector account does is still a digest shown as 64 hex characters,
   which the app signs once blind signing is turned on (section 8).
 - **A key that runs out.** The migration here is signed at leaf 5, with 250 leaves left. One
-  signed at a key's last leaf has a single try, and that case is not run on a chain here.
+  signed at a key's last leaf cannot be signed again once it has expired, and that case is not
+  run on a chain here.
 - **Squads' apps.** Only the program is exercised. Squads' interface, SDK and CLI are not
   involved.
 - **In Mollusk alone**, less than that: Mollusk does not check the Ed25519 signatures of

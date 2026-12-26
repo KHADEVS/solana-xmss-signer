@@ -18,7 +18,7 @@ rest:
   runs, compiled by `build.rs`. No secret is involved.
 - **A check before anything is handed over.** A signature that does not verify under the
   device's public key, at the leaf the device named, is an error (`Error::BadSignature`), not a
-  result.
+  result. A `Signature` says which key that was.
 - **What the device will show and sign.** `Vote::screens`, `Vote::reading`, and the same for a
   `Migration`, say it before the device is asked: the lines a person should find on its screen,
   and the digest and message Vector's SDK gives the transaction at a leaf.
@@ -65,12 +65,13 @@ would sign for the vote, at the leaves it can sign at. If that is not what the S
 device is not asked and no leaf is spent (`Error::OtherTransaction`).
 
 ```rust
+// In a function that returns Result<_, Box<dyn Error + Send + Sync>>, the SDK's own error.
 let leaf = device.key()?.expect("the device holds a key").next_leaf;
 let prepared = prepare(
     &[account.at(nonce, Leaf(leaf))],
     &payer,
     &[squads_vote_instruction],
-    &Options { valid_until: Some(vote.valid_until), ..Options::default() },
+    &Options { before: &[], after: &[], valid_until: vote.valid_until },
 )?;
 let signature = device.sign_vote_for(&vote, &prepared.messages[0])?;
 let instructions = prepared.finish(&[signature.bytes])?;
@@ -82,7 +83,7 @@ program, in a test runtime, counts a vote whose every command to the app came fr
 ## A leaf signs once
 
 Each signature spends a leaf of the key for good, whether or not the transaction lands, and a
-key has 256. Two things follow for a caller:
+key has 256. Three things follow for a caller:
 
 - **Ask again after a lost answer.** The last request the device answered gets the same leaf and
   the same signature when it is asked again. Any other request takes the next leaf.
@@ -92,6 +93,10 @@ key has 256. Two things follow for a caller:
   past that check: a transaction prepared for the leaf below the next one, while that leaf is
   held by another request. The device then signs at the next leaf, which is spent, and the
   signature is of no use to the transaction (`Error::OtherLeaf`).
+- **Ask the key the account holds.** What a key signs for a vote does not name the key, so the
+  library cannot tell that the device holds another one than the account: a second device, or the
+  next tree, created before the migration landed. Compare `device.key()?` with the key the account
+  has on chain before asking. By another key the signature is refused there, and its leaf is spent.
 
 ## The link to the device
 
@@ -101,12 +106,12 @@ links are here.
 - `Speculos`: the emulator's APDU port, over TCP.
 - `Hidraw` (Linux): a Ledger on USB through the kernel's hidraw node, with Ledger's framing of
   commands into 64-byte reports. On a Nano S Plus, on 2026-12-19, `examples/key.rs` found the
-  device and read its key 20 times in a row, and `examples/session.rs` signed two votes, a
+  device and read the same key in each of 22 runs, and `examples/session.rs` signed two votes, a
   migration and three plain messages, a person answering on the device: FINISH in 142 to
   157 ms, the 1,037 bytes read in 52 to 57 ms, each signature verified here and by Blueshift's
   crate. With blind signing off, a plain message was refused. No answer was lost.
-  `../test/device_2026-12-19_host.txt` is what they printed. Its framing is also tested on
-  bytes, both ways.
+  `../test/device_2026-12-19_host.txt` is what they printed (one of the 22 runs is there). The
+  framing is also tested on bytes, both ways.
 
 There is no USB transport for Windows or macOS. The trait is there so that another link can be
 put behind it, and `hid::reports` and `hid::Answer` are Ledger's framing of a command and of
@@ -118,8 +123,8 @@ macOS was not tried.
 
 | Script | What it shows |
 |---|---|
-| `scripts/test_host.sh` | Without a device (`cargo test`): what the library makes of a vote and of a migration against the answers of Vector's SDK (64 and 48 cases: proposal address, key hash, digest, message, screens); the signatures the two projects published, verified or refused as their files say, and the search finding their salts; a signature from start to end against a device that is a script, command for command and byte for byte, with the answers a device should never give (a signature that does not verify, a short part, another length) and each refusal. |
-| `scripts/test_host_catches.sh` | Those tests fail on each of 34 faults planted in the library. With `--emulator`, 4 more that only the app can show. |
+| `scripts/test_host.sh` | Without a device (`cargo test`): what the library makes of a vote and of a migration against the answers of Vector's SDK (64 and 48 cases: proposal address, key hash, digest, message, screens); the signatures the two projects published, verified or refused as their files say, and the search finding their salts; a signature from start to end against a device that is a script, command for command and byte for byte, with the answers a device should never give (a signature that does not verify, a short part, another length, a key that stands below the first leaf it was given) and each refusal. |
+| `scripts/test_host_catches.sh` | Those tests fail on each of 37 faults planted in the library. With `--emulator`, 4 more that only the app can show. |
 | `scripts/test_host_emulator.sh` | Against the app in Speculos, with a script as the person: the session of `examples/session.rs`, where two votes and a migration are signed only if the screens are the ones the library said, and every signature is verified by the library and by Blueshift's crate; the same session stopped by a vote that is not the one expected; and `examples/checks.rs`, 90 checks of the edges: refusals, a request asked twice, a transaction that is not the one expected, a cancelled vote, the key's last leaf, a spent key, and a key of each of the other two schemes. Last, what the session does not do unasked: with no first leaf given it stops before it asks the device for a key, at a device that holds another key it stops and that key stands where it stood, `--replace` replaces it, and the check fails when the session is given `--first 0` or `--replace` where it is expected to stop. |
 
 ## Not done

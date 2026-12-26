@@ -72,7 +72,7 @@ signature 1 of 3: approve d2b3abbe92b0adfdb54e260d9749e5a8274d31eec420c37d6c96f3
    Then press Enter here.
 START answered 0x6f00
 [session ended with status 1]
-[The person turned blind signing on, Enter was given at 13:21, the question was approved on the device, and no answer reached the host. The device then answered no command; at 13:35:56 it left USB and was back 22 seconds later, not unplugged, the app answering again.]
+[0x6f00 is what ledgerblue reports for its own timeout: the script prints it when no status word came. The person turned blind signing on, Enter was given at 13:21, the question was approved on the device, and no answer reached the host. The device then answered no command; at 13:35:56 it left USB and was back 22 seconds later, not unplugged, the app answering again.]
 
 == 13:36  device_session.py <tools> --votes 0 --migrations 0 --signatures 3   (hidapi's libusb backend)
 app version 0.0.1
