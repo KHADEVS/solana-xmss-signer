@@ -3,6 +3,8 @@
 
     emu_walk.py <app.elf> <tools dir> <work dir> [steps [seed]]
 
+<work dir> is the emulator's, and is emptied first.
+
 The model is the app's rules written a second time, in a few lines: which
 status word each command gets, when the screen asks, what an approval and a
 refusal change, what a restart forgets. A step is a command, chosen at

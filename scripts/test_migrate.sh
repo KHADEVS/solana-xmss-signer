@@ -35,6 +35,9 @@ try() { # <description> <awk program that rewrites one line>
     elif "$build/migrate" "$bad" > "$log" 2>&1; then
         echo "MISSED   $1"
         status=1
+    elif ! grep -q '^FAIL' "$log"; then
+        echo "MISSED   $1: the test stopped, and no case said why"
+        status=1
     else
         echo "caught   $1: $(grep -m1 '^FAIL' "$log")"
     fi

@@ -3,6 +3,8 @@
 
     emu_test.py <app.elf> <tools dir> <work dir> [scheme ...]
 
+<work dir> is the emulator's, and is emptied first.
+
 For each scheme (bs03, bs04, anza03; default: all three) it creates a key on
 the emulated device, signs with it the way a host would, and checks:
 
@@ -327,6 +329,12 @@ class Emulator:
             start_new_session=True,
         )
         atexit.register(self.kill)
+        # Python runs that at its end, and not when one of these ends it: a
+        # terminal that closes, or `timeout`. Under nohup, the first is
+        # ignored and stays so.
+        for ending in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(ending) != signal.SIG_IGN:
+                signal.signal(ending, lambda number, _: sys.exit(128 + number))
         self.sock = None
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
@@ -342,7 +350,7 @@ class Emulator:
         self.wait_text("is ready")
 
     def kill(self):
-        """Whatever happens, no emulator of ours outlives the test."""
+        """No emulator of ours outlives the test, unless that one is killed outright."""
         if self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGTERM)
             self.proc.wait(timeout=20)

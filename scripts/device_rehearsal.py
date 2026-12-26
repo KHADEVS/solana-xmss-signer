@@ -4,6 +4,8 @@
     device_rehearsal.py <app.elf> <tools dir> <work dir> [--host <program>]
                         [--plant other] [session arguments ...]
 
+<work dir> is the emulator's, and is emptied first.
+
 It starts the app in Speculos as a blank device and runs device_session.py
 against it the way that script runs against a real device: through
 ledgerblue, here pointed at the emulator's port. This script is the person

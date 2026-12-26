@@ -24,15 +24,16 @@ if ss -ltn 2>/dev/null | grep -qE ":(9997|5002) "; then
 fi
 
 mainnet="$build/squads-mainnet"
-if [ ! -f "$mainnet/squads_v4.so" ]; then
+if [ ! -f "$mainnet/mainnet.json" ]; then # the last file it writes
     python3 -I "$here/demo/squads/fetch_mainnet.py" "$mainnet" > /dev/null || exit 1
 fi
 verifier="$build/verifiers/xmss-0.1.0-rc.2.so"
 if [ ! -f "$verifier" ]; then
     mkdir -p "$build/verifiers"
     vector=a4b38f550c9d491dad9927ad96decc146879ed53
-    curl -sSfL -o "$verifier" \
-        "https://raw.githubusercontent.com/blueshift-gg/vector/$vector/tests/verifiers/xmss.so" || exit 1
+    curl -sSfL -o "$verifier.part" \
+        "https://raw.githubusercontent.com/blueshift-gg/vector/$vector/tests/verifiers/xmss.so" &&
+        mv "$verifier.part" "$verifier" || exit 1
 fi
 
 export CARGO_TARGET_DIR="$build/demo-target"

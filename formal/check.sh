@@ -13,7 +13,8 @@ cd "$(dirname "$0")"
 JAR=${TLA2TOOLS:-${TMPDIR:-/tmp}/tla2tools-1.7.4.jar}
 SHA=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 if [ ! -f "$JAR" ]; then
-    curl -fsSL -o "$JAR" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+    curl -fsSL -o "$JAR.part" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+    mv "$JAR.part" "$JAR"
 fi
 echo "$SHA  $JAR" | sha256sum -c - >/dev/null || { echo "$JAR: not the expected tla2tools.jar"; exit 1; }
 

@@ -16,6 +16,8 @@ set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 build="${XMSS_BUILD:-$HOME/solana-pq-build}"
+# The harnesses run in directories of their own: a path from here would not hold there.
+build="$(mkdir -p "$build" && cd "$build" && pwd)" || exit 1
 out="$build/fuzz"
 secs="${1:-60}"
 workers="${2:-4}"
@@ -123,7 +125,13 @@ PY
 status=0
 for h in vote verify tool; do
     if fuzz "$out/clean" $h "$secs" "$workers"; then
-        echo "clean    $h: $(inputs "$out/clean" $h) inputs in $secs s on $workers workers, nothing found"
+        ran=$(inputs "$out/clean" $h)
+        if [ "$ran" = 0 ]; then
+            tail -5 "$out/clean/run-$h/driver.log"
+            echo "FAIL: the $h harness ran no input: see $out/clean/run-$h"
+            exit 1
+        fi
+        echo "clean    $h: $ran inputs in $secs s on $workers workers, nothing found"
     else
         cat "$out/clean/run-$h"/fuzz-*.log | grep -m1 -B2 -A14 -E "$found"
         echo "FAIL: the $h harness found something: see $out/clean/run-$h"

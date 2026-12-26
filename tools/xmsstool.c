@@ -46,6 +46,27 @@ static long unhex(const char *s, uint8_t *out, size_t max)
     return (long) (n / 2);
 }
 
+/* A number in decimal digits, nothing else, that 32 bits hold. */
+static int number(const char *s, uint32_t *out)
+{
+    uint64_t v = 0;
+
+    if (!*s) {
+        return 0;
+    }
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') {
+            return 0;
+        }
+        v = v * 10 + (uint64_t) (*s - '0');
+        if (v > UINT32_MAX) {
+            return 0;
+        }
+    }
+    *out = (uint32_t) v;
+    return 1;
+}
+
 static void print_hex(const uint8_t *b, size_t n)
 {
     size_t i;
@@ -73,16 +94,16 @@ static int cmd_search(const xmss_params_t *p, int argc, char **argv)
     uint8_t param[XMSS_MAX_PARAM], msg[256], r0[XMSS_MAX_SALT], salt[XMSS_MAX_SALT];
     uint8_t x[XMSS_MAX_CHAINS];
     long msg_len;
-    uint32_t leaf, c, from;
+    uint32_t leaf, c, from = 0;
 
     if (argc < 4) {
         return fail("search needs <P> <leaf> <message> <R0> [from]");
     }
-    leaf = (uint32_t) strtoul(argv[1], NULL, 10);
     msg_len = unhex(argv[2], msg, sizeof(msg));
-    from = argc > 4 ? (uint32_t) strtoul(argv[4], NULL, 10) : 0;
-    if (unhex(argv[0], param, sizeof(param)) != p->param_len || msg_len < 0 ||
-        unhex(argv[3], r0, sizeof(r0)) != p->salt_len) {
+    if (unhex(argv[0], param, sizeof(param)) != p->param_len || !number(argv[1], &leaf) ||
+        leaf >> p->height != 0 || msg_len < 0 ||
+        unhex(argv[3], r0, sizeof(r0)) != p->salt_len ||
+        (argc > 4 && !number(argv[4], &from))) {
         return fail("bad value");
     }
     for (c = from; c < p->max_trials; c++) {

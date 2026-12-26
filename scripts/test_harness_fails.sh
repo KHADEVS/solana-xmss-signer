@@ -10,6 +10,12 @@ kat="$build/kat.txt"
 bad="$build/kat-bad.txt"
 status=0
 
+# A test that is not there, or that fails on the good cases, would "catch" them all.
+if ! "$build/kat" "$kat" > /dev/null 2>&1; then
+    echo "run scripts/test_native.sh first: $build/kat does not pass on $kat"
+    exit 1
+fi
+
 try() { # <description> <awk program that rewrites one line>
     awk "$2" "$kat" > "$bad"
     if cmp -s "$kat" "$bad"; then
@@ -17,6 +23,9 @@ try() { # <description> <awk program that rewrites one line>
         status=1
     elif "$build/kat" "$bad" > "$build/kat-bad.log" 2>&1; then
         echo "MISSED   $1"
+        status=1
+    elif ! grep -q '^FAIL' "$build/kat-bad.log"; then
+        echo "MISSED   $1: the test stopped, and no case said why"
         status=1
     else
         echo "caught   $1: $(grep -c '^FAIL' "$build/kat-bad.log") failure(s), first: $(grep -m1 '^FAIL' "$build/kat-bad.log")"

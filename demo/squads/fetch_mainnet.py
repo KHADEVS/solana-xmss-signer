@@ -14,7 +14,7 @@ config names. It writes:
 Nothing is sent but public addresses. Standard library only.
 
 The program is Squads' (AGPL-3.0): the dump stays out of this repository, which
-pins only its hash (mainnet.lock).
+pins only its hash (SQUADS_SHA256 in src/main.rs).
 """
 import base64
 import hashlib
