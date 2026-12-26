@@ -694,6 +694,7 @@ def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
     leaf2, _, _, sig2, signed2 = sign_vote(emu, tools, name, pk, reject, first + 1)
     check(tools.verify(name, pk, signed2, sig2) == f"valid at leaf {leaf2}", "the rejection's signature")
     check(ref_valid(signed2, sig2, leaf2), f"{source} refuses the rejection's signature")
+    check(sig2.hex() == ref_sign(signed2, sig2, leaf2), f"not the signature {source} makes for the rejection")
     check(tools.verify(name, pk, vote.but(index=8).signed(leaf2), sig2) is None,
           "a rejection's signature holds for an approval")
     # The first vote asked after another: it is a new message, at a new leaf.
@@ -707,6 +708,8 @@ def run_votes(emu, tools, name, pk, ref_valid, ref_sign, source):
     wide = Vote(tag(b"member"), tag(b"nonce 2"), bytes(32), NEVER, 0, 1, NEVER - 1)
     leaf3, _, _, sig3, signed3 = sign_vote(emu, tools, name, pk, wide, first + 2)
     check(tools.verify(name, pk, signed3, sig3) == f"valid at leaf {leaf3}", "the widest vote's signature")
+    check(ref_valid(signed3, sig3, leaf3), f"{source} refuses the widest vote's signature")
+    check(sig3.hex() == ref_sign(signed3, sig3, leaf3), f"not the signature {source} makes for the widest vote")
     check(key_status(emu, n, plen)["next"] == first + 3, "three votes did not take three leaves")
     _, sw = emu.call(INS_START, tag(b"blind"), p1=1)
     check(sw == "BLIND_OFF", f"the votes were signed with blind signing on: {sw}")
@@ -1120,11 +1123,8 @@ def run_scheme(elf, tools, work, name, held):
         m4 = hashlib.sha256(b"emu message 4 " + name.encode()).digest()
         leaf, _, _, sig4, _, _ = sign(emu, tools, name, pk, m4, expect_leaf=201)
         check(tools.verify(name, pk, m4, sig4) == "valid at leaf 201", "the signature at leaf 201")
-        if blueshift:
-            ok = tools.ref_verify(name, pk, m4, sig4) == "valid at leaf 201"
-        else:
-            ok = tools.ref_verify(name, pk, m4, sig4) == "valid"
-        check(ok, "the reference refuses the signature at leaf 201")
+        check(ref_valid(m4, sig4, 201), f"{source} refuses the signature at leaf 201")
+        check(sig4.hex() == ref_sign(m4, sig4, 201), f"not the signature {source} makes at leaf 201")
         print("   after a restart: key and record intact, user asked again, next leaf 201")
 
         # The end of the key.
@@ -1155,11 +1155,8 @@ def run_scheme(elf, tools, work, name, held):
             m5 = hashlib.sha256(b"emu message 5 " + name.encode()).digest()
             leaf, _, _, sig5, _, _ = sign(emu, tools, name, pk, m5, expect_leaf=LEAVES - 1)
         check(tools.verify(name, pk, m5, sig5) == f"valid at leaf {LEAVES - 1}", "the last leaf")
-        if blueshift:
-            ok = tools.ref_verify(name, pk, m5, sig5) == f"valid at leaf {LEAVES - 1}"
-        else:
-            ok = tools.ref_verify(name, pk, m5, sig5) == "valid"
-        check(ok, "the reference refuses the signature at the last leaf")
+        check(ref_valid(m5, sig5, LEAVES - 1), f"{source} refuses the signature at the last leaf")
+        check(sig5.hex() == ref_sign(m5, sig5, LEAVES - 1), f"not the signature {source} makes at the last leaf")
         _, sw = emu.call(INS_START, m4)
         check(sw == "EXHAUSTED", f"START on a spent key answered {sw}")
         if name == "bs03":

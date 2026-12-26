@@ -1,6 +1,6 @@
 /*
- * Known-answer tests: the core against the vectors published by the other
- * implementations of the scheme, byte for byte.
+ * Known-answer tests: the core against signatures that other implementations
+ * of the scheme made, byte for byte.
  *
  * Input: a text file, one case per line (see scripts/kat_to_lines.py).
  *
@@ -8,7 +8,7 @@
  *   sign   <params> <kdf> <secret> <P> <leaf> <message> <salt> <signature> <public key>
  *
  * A `sign` case rebuilds the whole key from its secret, signs, and expects
- * the published signature and public key exactly.
+ * the signature and the public key of the case exactly.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -236,10 +236,10 @@ static void case_sign(char **f, long line)
     root = key.nodes + xmss_tree_level(p, p->height) * p->n;
     check((size_t) pk_len == xmss_pk_len(p) && memcmp(want_pk, root, p->n) == 0 &&
               memcmp(want_pk + p->n, key.param, p->param_len) == 0,
-          "public key differs from the published one", line);
+          "public key differs from the expected one", line);
     got_len = sign(leaf, msg, (size_t) msg_len, salt, got_sig);
     check(got_len == (size_t) want_len && got_len != 0 && memcmp(got_sig, want_sig, got_len) == 0,
-          "signature differs from the published one", line);
+          "signature differs from the expected one", line);
     check(xmss_verify(p, root, key.param, msg, (size_t) msg_len, got_sig, got_len, &verified_at) &&
               verified_at == leaf,
           "own signature does not verify", line);
@@ -553,6 +553,8 @@ int main(int argc, char **argv)
     params_test();
     tamper_test("bs03", "bs", SEED, "derive", 77);
     tamper_test("bs04", "bs", SEED, "derive", 77);
+    tamper_test("anza03", "anza", "hex:4242424242424242424242424242424242424242424242",
+                "hex:575757575757575757575757575757575757", 77);
     tamper_test("smallest", "anza", "hex:01010101010101010101010101010101", "hex:5a", 0x1a5);
     tamper_test("largest", "bs", SEED, "derive", 1);
     tamper_test("tallest", "bs", SEED, "derive", 0xa5c3);
