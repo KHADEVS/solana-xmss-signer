@@ -1,11 +1,11 @@
 //! The host's side of the XMSS Signer Ledger app.
 //!
 //! The app holds an XMSS key of one of Solana's hash-based schemes, and the
-//! record of which leaf signs next. The host does the one step the device is
-//! too slow for, which needs no secret: the search of a salt the scheme
-//! accepts. This crate is that host: the app's commands, the search, and a
-//! check of every signature under the device's public key before it is
-//! handed over.
+//! record of which leaf signs next. The host does the step that one of the
+//! schemes makes too long for the device, and that needs no secret: the
+//! search for a salt the scheme accepts. This crate is that host: the app's
+//! commands, the search, and a check of every signature under the device's
+//! public key before it is handed over.
 //!
 //! ```no_run
 //! use xmss_signer_host::{Device, Speculos, Vote};

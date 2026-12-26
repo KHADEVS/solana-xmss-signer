@@ -318,12 +318,12 @@ to read: the first vote is cancelled on the device, and the run stops there.
   so no public cluster could check them yet. Both programs are release candidates.
 - **A real device.** This demonstration drives the app in Speculos, where `device.py` reads the
   screens. On a Nano S Plus an earlier build of the app has signed two votes and a migration as
-  Vector 0.2.0-rc.1 laid them out, built by `scripts/device_session.py` and sent to no chain,
-  with a person answering on the device: a signature takes about 150 ms there once approved
-  ([test](../../test/README.md) has the run). For two more votes and a migration the person typed back what
-  the device showed, without having been given it: the lines were the ones signed, but for a
-  zero mistyped in the slot, twice. Two more votes and a migration were signed there through
-  the Rust library.
+  Vector 0.2.0-rc.1 laid them out, made up by `scripts/device_session.py` and sent to no chain,
+  with a person answering on the device: the command that signs, after the approval, takes about
+  150 ms there ([test](../../test/README.md#on-a-nano-s-plus-2026-12-19) has the run). For two
+  more votes and a migration the person typed back what the device showed, without having been
+  given it: the lines were the ones signed, but for a zero mistyped in the slot, twice. Two more
+  votes and a migration were signed there through the Rust library.
 - **What the transaction voted on does.** The screen says approve or reject, the multisig, the
   transaction's number and the last slot. It does not say that #1 pays 1 SOL, or to whom: that
   is an account on chain, which the device does not see, and the person has to read it

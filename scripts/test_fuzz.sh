@@ -1,9 +1,10 @@
 #!/bin/bash
-# The C code that reads what a host sends, under a fuzzer. libFuzzer writes
-# the inputs, AddressSanitizer and UndefinedBehaviorSanitizer watch every
-# read and write, and each harness (test/fuzz) holds the code to what it
-# promises: the readers of a vote and of a migration with what the screen
-# shows of them, the verifier, and xmsstool's command line.
+# Four readers of bytes from outside, under a fuzzer. libFuzzer writes the
+# inputs, AddressSanitizer and UndefinedBehaviorSanitizer watch every read and
+# write, and each harness (test/fuzz) holds the code to what it promises: the
+# core's readers of a vote and of a migration with what the screen shows of
+# them, the verifier, and xmsstool's command line. The app's own command loop
+# is not among them: the emulator tests cover it.
 #
 #   scripts/test_fuzz.sh [seconds per harness] [workers]     (default: 60, 4)
 #

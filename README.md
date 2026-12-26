@@ -1,11 +1,12 @@
 # XMSS Signer
 
 A hardware signer for Solana's stateful post-quantum keys. A Ledger app holds the XMSS secret
-and the leaf counter; the host does the one step a secure element is too slow for, and a Rust
-library ([host](host/README.md)) is that host.
+and the leaf counter. The host searches for the salt, which at Blueshift's newer sizes (0.4) would
+take the device minutes; a Rust library ([host](host/README.md)) does that and checks every
+signature.
 
-**Prototype, not audited. It runs in the Ledger emulator, and has signed on one Nano S Plus, on one
-day ([below](#on-a-nano-s-plus)). Test keys only, never real funds.**
+**Prototype, not audited. It runs in the Ledger emulator, and an earlier build has signed on one
+Nano S Plus, on one day ([below](#on-a-nano-s-plus)). Test keys only, never real funds.**
 
 ![Eight screens: Review Squads vote. Vote: Approve. Multisig: Ch1bhhqCLVDDdbBnaYdq3Pxa3rvoFhDqFo9G7nWfUYed. Transaction: #1. Valid until: slot 483167395. Leaf: 0 of 256. Sign vote. Cancel.](app/screens/vote.svg)
 
@@ -19,7 +20,8 @@ which a Vector account can use, and of Anza's draft crate of the same name. Each
 sign once, and two signatures from one leaf give an attacker material to forge others. A careful
 software signer saves the leaf before it signs, as Blueshift's `SigningKey` does, and that settles
 a crash. An older copy of its key file, or a second machine with the same one, can still sign again
-at a leaf already used, without anyone noticing.
+at a leaf already used. Its check against the chain finds some of these copies, not the signatures
+that never landed.
 
 A device keeps the secret where the host cannot copy it and the counter where the host cannot wind
 it back, and writes the counter to flash before it lets anything out. What it cannot know is the
@@ -32,11 +34,12 @@ these keys yet (December 2026).
 
 These schemes use target-sum Winternitz ([DKKW25](https://eprint.iacr.org/2025/055)): the signer
 hashes the message with a salt and retries until the 36 digits of the hash add up to a fixed
-target. With the parameters on Blueshift's main branch, one salt in 884,205 is accepted. On a Nano
-S Plus we measured about 0.3 ms per Keccak with assembly code (in another app of ours), so the
-search alone would take minutes on the device. (With the 0.3 parameters, which Vector's verifier
-uses today, one salt in 111 is accepted: some 35 ms by the same figure, which the device could
-spend. The app keeps one exchange for all three.) The search needs no secret, so the host does it:
+target. With Blueshift's 0.4 parameters ([below](#schemes-followed)), one salt in 884,205 is
+accepted. On a Nano S Plus we measured about 0.3 ms per Keccak with assembly code (in another app of
+ours), so the search alone would take minutes on the device. (With the 0.3 parameters, which
+Vector's verifier uses today, one salt in 111 is accepted: some 35 ms by the same figure, which the
+device could spend. The app keeps one exchange for all three.) The search needs no secret, so the
+host does it:
 
 ```
 host                                   device
@@ -239,48 +242,50 @@ Everything else a vector account does is still signed as a digest.
 
 ## What is checked
 
-Each check is a script in `scripts/` that prints its counts. Most of them also run with faults
-planted in the code they test (39 in the app, 18 in the leaf record, 41 in the Rust library), and
-have to fail on each one. [test/README.md](test/README.md) says what every script does.
+Each check is a script, in `scripts/` or `formal/`, that prints what it checked. Most of them are
+also run with faults planted, in the code, the model or the cases (39 in the app, 18 in the leaf
+record, 41 in the Rust library), and have to fail on each one. [test/README.md](test/README.md)
+says what each of them does.
 
 | What | Held against | Scripts |
 |---|---|---|
-| The C core | The 70 cases published by the two projects; on fresh seeds, Blueshift's crates built from source | `test_native.sh`, `test_reference.sh` |
-| The leaf record | A random host, on a simulated flash that loses power and pages; a TLA+ model, over 23.7 million states | `test_state.sh`, `formal/check.sh` |
+| The C core | The 36 test vectors of Blueshift's `solana-xmss` and of its two open pull requests, 8 of them signed by Anza's code; on seeds of our own, Blueshift's crates built from source | `test_native.sh`, `test_reference.sh` |
+| The leaf record | A random host, on a simulated flash that loses power and pages; its rules alone, in a TLA+ model: 23.7 million states at small bounds (two keys, two leaves) | `test_state.sh`, `formal/check.sh` |
 | The reading of a vote and of a migration | The answers of Vector's SDK for 64 votes and 48 migrations | `test_vote.sh`, `test_migrate.sh` |
-| The C code's use of memory | Two sanitizers on the tests above, and a fuzzer on what reads a host's bytes | `test_sanitizers.sh`, `test_fuzz.sh` |
-| The app, in the emulator | The signers of Blueshift's and Anza's crates, byte for byte; a model of the app's rules, along a random walk | `test_emulator.sh`, `test_emulator_walk.sh` |
-| The Rust library | The same cases, a scripted device that answers wrongly, and the app in the emulator | `test_host.sh`, `test_host_emulator.sh` |
-| All of it, in use | A Squads multisig, with mainnet's program, in a test runtime and on a local validator ([demo/squads](demo/squads/README.md)) | `demo_squads.sh`, `demo_squads_validator.sh` |
+| The C core's use of memory | Two sanitizers, on four of the tests above; a fuzzer, on the readers of a vote and of a migration, the verifier and `xmsstool` | `test_sanitizers.sh`, `test_fuzz.sh` |
+| The app, in the emulator | The signers of Blueshift's and Anza's crates, byte for byte (Blueshift's is given the salt the app used); a model of the app's rules, along a random walk | `test_emulator.sh`, `test_emulator_walk.sh` |
+| The Rust library | The same answers of Vector's SDK, 30 of the test vectors, a scripted device that answers wrongly, and the app in the emulator | `test_host.sh`, `test_host_emulator.sh` |
+| The app in the emulator, in use | A Squads multisig: mainnet's Squads program, Vector 0.2.0-rc.2 and Blueshift's XMSS verifier, in a test runtime and on a local validator ([demo/squads](demo/squads/README.md)) | `demo_squads.sh`, `demo_squads_validator.sh` |
 
 ## On a Nano S Plus
 
 On 2026-12-19 an earlier build of the app ran on a Nano S Plus, firmware 1.7.0, a person answering
-each question. It signed six votes, three migrations and seven messages at leaves 0 to 15, the
-last six signatures through the Rust library. Every one verifies with the C verifier and with
-Blueshift's crate.
+each question. It signed six votes and three migrations made up for the test and sent to no chain,
+and seven messages, at leaves 0 to 15, the last six signatures through the Rust library. Every one
+verifies with the C verifier and with Blueshift's crate.
 
 | Step | On the device |
 |---|---|
 | A key: 256 leaves and the tree above them | 57.5 s |
-| A Squads vote or a migration, once approved | 148 to 153 ms, then 54 to 56 ms to read the 1,037 bytes |
+| A Squads vote or a migration: the command that signs, after the approval | 148 to 153 ms, then 54 to 56 ms to read the 1,037 bytes |
 | The next key, before a migration | 55.5 to 57.1 s, the same key all three times |
-| A message signed blind, once approved | 142 to 157 ms, then 52 to 57 ms to read |
+| A message signed blind: the same command | 142 to 157 ms, then 52 to 57 ms to read |
 
 - **The app has changed since.** It now follows Vector 0.2.0-rc.2, where that day's app followed
   0.2.0-rc.1, and two of its questions are worded differently. As it is now, it has run in the
   emulator only.
 - **Two answers were lost, and we do not know why.** Twice, after a plain message was approved, the
-  answer never reached the host, and the device answered nothing more until it came back by
-  itself, the first time, or was unplugged, the second. No leaf was lost: the same message asked
-  again got the same one. We could not make it happen again.
+  answer never reached the host, and no command was answered after that until the device came back
+  by itself, the first time, or was unplugged, the second. No leaf was lost: the same message
+  asked again got the same one. We could not make it happen again.
 
 [test/README.md](test/README.md#on-a-nano-s-plus-2026-12-19) has the whole day: what the person
 read on the screens, what was tried after the two losses, and what the programs printed.
 
 ## Not done yet
 
-- The cause of the two answers lost on the device (above).
+- The cause of the two answers lost on the device
+  ([what we know of them](test/README.md#on-a-nano-s-plus-2026-12-19)).
 - On a real device: the app as it is now. The two questions reworded after the session (a
   first leaf of 0, a key created over another) and the votes and migrations of Vector
   0.2.0-rc.2 have run in the emulator only.
@@ -346,6 +351,12 @@ gives, and may have signed before. A device that holds another key keeps it, and
 stops, unless `--replace` is given: the key replaced would have to be told its first leaf
 again. The run on the Nano S Plus predates this: its session, having just created the key,
 set leaf 0 without being told to (`test/device_2026-12-19.txt`).
+
+## Found a mistake?
+
+Please open an issue, also for a security flaw: nothing here holds real funds, so it can be said in
+the open.
+If the flaw is also in Blueshift's or Anza's code, please tell them first, and in private.
 
 ## License
 

@@ -2,9 +2,9 @@
 # Plant faults in the Rust library and expect its tests to catch each.
 #
 #   scripts/test_host_catches.sh               the tests without a device
-#   scripts/test_host_catches.sh --emulator    the faults only the emulator
-#                                              shows; after build_app.sh and
-#                                              build_tools.sh
+#   scripts/test_host_catches.sh --emulator    four more, for the checks on the
+#                                              emulator; after build_app.sh
+#                                              and build_tools.sh
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

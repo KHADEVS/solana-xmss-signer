@@ -1,10 +1,11 @@
 #!/bin/bash
-# Make Blueshift's reference crates sign on fresh seeds, then check that the
-# C core produces the same keys and the same signatures.
+# Make Blueshift's reference crates sign with keys of our own, from seeds that
+# are the same at every run (refgen/src/main.rs), then check that the C core
+# produces the same keys and the same signatures.
 #
 #   scripts/test_reference.sh [--full]     (after scripts/test_native.sh)
 #
-# --full signs all 256 leaves of the first key of each generation.
+# --full signs at all 256 leaves of the first key of each generation.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"

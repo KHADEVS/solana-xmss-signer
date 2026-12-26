@@ -1,7 +1,7 @@
 //! The library against answers it did not make: Vector's SDK for what a vote
 //! and a migration sign (`../test/vote_cases.txt`, `../test/migrate_cases.txt`,
-//! written by `vector-signer` through `demo/squads`), and the signatures the
-//! two projects published (`../test/vectors`).
+//! written by `vector-signer` through `demo/squads`), and published test
+//! vectors for the signatures (`../test/vectors`).
 
 use std::{fs, path::PathBuf};
 
@@ -165,7 +165,7 @@ fn a_migration_is_read_as_vectors_sdk_reads_it() {
 
 /// The published cases of one file, under `scheme`: each has the verdict the
 /// file gives it; a valid one is at the leaf it names, holds for no other
-/// message, and the search finds its salt. Returns how many were valid and
+/// message, and the search accepts its salt. Returns how many were valid and
 /// how many refused.
 fn published(scheme: Scheme, file: &str) -> (usize, usize) {
     let text = fs::read_to_string(repository(file)).unwrap();

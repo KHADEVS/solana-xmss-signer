@@ -1,7 +1,7 @@
 #!/bin/bash
 # The Rust library (host/), without a device: its transports; what it makes
 # of a vote and of a migration, against the answers of Vector's SDK; the
-# signatures the two projects published; and a signature from start to end
+# signatures of published test vectors; and a signature from start to end
 # against a device that is a script.
 #
 #   scripts/test_host.sh      needs Rust and a C compiler
