@@ -7,11 +7,10 @@ passed in by usbipd-win 5.3.0. Every command went through the Rust library of ho
 no xmsstool. `--tools` is for refgen alone, which checks each signature a second time.
 What follows each heading is what the program printed, unchanged; our notes are in
 square brackets. A person answered the six questions on the device, and turned "Blind
-signing" on before the three messages and off after them. The lines of the first three
-questions, the votes and the migration, were sent to them as the first one came up, and
-they said afterwards that the screens had shown those lines. For the messages, the first
-and last characters of each and its leaf were sent the same way; asked afterwards, they
-said those lines were right too.
+signing" on before the three messages and off after them. They had the lines of the first
+three questions, the votes and the migration, when the first one came up, and said
+afterwards that the screens had shown those lines. For the messages, they had the first
+and last characters of each and its leaf; asked afterwards, they said those were right too.
 
 == 17:56  key --hidraw   [reads only; 22 runs that evening before the session, the same key and leaf each time]
 device at /dev/hidraw0

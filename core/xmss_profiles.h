@@ -23,7 +23,7 @@ static const xmss_params_t XMSS_BLUESHIFT_04 = {XMSS_HASH_KECCAK256,   32,  18,
                                                 388,                   1UL << 25};
 
 /* anza-xyz/cryptography#239 (draft) at the 0.3.0 sizes: the instantiation its
- * cross-check with Blueshift's crate used. Formats are not final.
+ * cross-check with Blueshift's crate used.
  * Their signer tries up to 2^20 salts. One salt in 111 is accepted at this
  * target, so the first accepted counter is below 4,096 except with
  * probability e^-36.8, and that is all the signer accepts here: the bound is

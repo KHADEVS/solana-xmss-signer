@@ -76,7 +76,7 @@ create a key of any of them.
 All three use trees of 256 leaves. The `xmss` module of Anza's crate is generic and fixes no sizes:
 the ones above are those of its cross-check with Blueshift's (`solana-xmss` PR #2). What is Anza's
 own in that column is the byte order of the leaf, the order of the digits and the way a key is
-derived from its secret. That pull request is a draft, and says its formats are not final.
+derived from its secret. That pull request is still a draft.
 
 ## What the device guarantees
 
@@ -311,7 +311,7 @@ host/      the host's side as a Rust library: the app's commands, the salt searc
 tools/     xmsstool: salt search, verification, public key, from the command line
 refgen/    the reference crates, Blueshift's and Anza's, behind one command (Rust)
 test/      the desktop tests, the fuzzing harnesses, the published vectors, what the sessions
-           on a device printed, and a page on every script
+           on a device printed, and a page on what each test script checks
 formal/    a TLA+ model of the leaf record
 demo/      a Squads multisig member that votes with the app's key (Rust, Python)
 scripts/   build and test scripts
@@ -334,9 +334,9 @@ Each step is a script of its own (`test_native.sh`, `test_state.sh 600`, `build_
 either as an absolute path). We build with Rust 1.100; the reference crates ask for 1.89 or later,
 and `demo/squads` for 1.97.1. The SDK is looked for in `~/ledger/sdk27` unless `BOLOS_SDK` is set,
 and the Python environment of Speculos in `~/ledger/venv` before the `PATH`. `sh formal/check.sh`
-runs the model; it needs Java and takes a few minutes. `scripts/test_fuzz.sh` is run apart: it
-needs clang with libFuzzer. The Rust library builds on its own: `cargo test` in `host/` needs a C
-compiler and nothing of the Ledger SDK.
+runs the model; it needs Java, and took 13 minutes on GitHub's runner. `scripts/test_fuzz.sh` is
+run apart: it needs clang with libFuzzer. The Rust library builds on its own: `cargo test` in
+`host/` needs a C compiler and nothing of the Ledger SDK.
 
 `scripts/device_install.sh` and `scripts/device_session.py` are for a session on a real
 Nano S Plus: a key, two Squads votes and a migration to read on the screen, then signatures of

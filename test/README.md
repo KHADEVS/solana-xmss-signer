@@ -96,13 +96,13 @@ link, the firmware and the app apart. The emulator has not shown it.
 through the library and its hidraw transport. It signed two votes and a migration at leaves 10
 to 12, and each signature verifies with the C verifier, inside the library, and with
 Blueshift's crate. FINISH took 148 to 149 ms and the read 54 ms; the next key came out the
-same a third time, in 55.5 s. The person was sent the lines to expect as the first question
-came up, and says the screens showed them. A plain message was refused (0x6A93), "Blind
-signing" being on Disabled, and the key stayed at leaf 13.
+same a third time, in 55.5 s. The person at the device had the lines to expect when the first
+question came up, and says the screens showed them. A plain message was refused (0x6A93),
+"Blind signing" being on Disabled, and the key stayed at leaf 13.
 
 The person then turned "Blind signing" on, and the session signed three plain messages at
 leaves 13 to 15, verified the same way: FINISH in 142 to 157 ms, the read in 52 to 57 ms.
-They had been sent the first and last characters of each message and its leaf, and, asked
+They had the first and last characters of each message and its leaf to compare with and, asked
 afterwards, say the screens showed them. With the setting back on Disabled, a message was
 refused again. No answer was lost in any of these runs: what happened twice in the afternoon,
 after a plain message was approved, did not happen here, and its cause is still not known.
